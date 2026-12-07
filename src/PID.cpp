@@ -2,6 +2,12 @@
 #include "vex.h"
 #include "robot-config.h"
 void drivePID(double target, double maxIntegral, double tolerance){
+  if(!LeftBack.installed() || !RightBack.installed()){
+    Drive.stop(brake);
+    printf("Drive PID: both back drivetrain motors are required for distance feedback.\n");
+    Controller.rumble("---");
+    return;
+  }
   
   //Initialize remaining variables
   double error = target;
@@ -17,12 +23,23 @@ void drivePID(double target, double maxIntegral, double tolerance){
   const double GEAR_RATIO = (double) 5/3;
   const double WHEEL_CIRCUMFERENCE = 3.25* M_PI;
   LeftBack.setPosition(0,degrees);
+  RightBack.setPosition(0,degrees);
   //Main loop, when the robot is more than the desired distance from the target
   while(fabs(error)>tolerance){
 
     //Calculate how far the robot is from the target
     // Positive drive commands use reverse motor rotation.
-    double measuredValue = -LeftBack.position(degrees)/360 *
+    const double leftPosition = LeftBack.position(degrees);
+    const double rightPosition = RightBack.position(degrees);
+    if(!LeftBack.installed() || !RightBack.installed() ||
+       !isfinite(leftPosition) || !isfinite(rightPosition)){
+      Drive.stop(brake);
+      printf("Drive PID: back motor encoder feedback became unavailable or invalid.\n");
+      Controller.rumble("---");
+      return;
+    }
+    const double averagePosition = (leftPosition+rightPosition)/2.0;
+    double measuredValue = -averagePosition/360 *
         WHEEL_CIRCUMFERENCE/GEAR_RATIO;
     error=target-measuredValue;
     //Find integral value
@@ -161,6 +178,19 @@ void turnPID(double target, double maxIntegral, double tolerance, double timeout
   wait(50, msec);
 }
 void armPID(double target, double maxIntegral, double tolerance){
+  if(!isfinite(target) || !isfinite(maxIntegral) || maxIntegral<0 ||
+     !isfinite(tolerance) || tolerance<=0){
+    Arm.stop(brake);
+    printf("Arm PID: target must be finite, integral cap nonnegative, and tolerance positive.\n");
+    Controller.rumble("---");
+    return;
+  }
+  if(!ArmLeft.installed() || !ArmRight.installed()){
+    Arm.stop(brake);
+    printf("Arm PID: both arm motors are required for position feedback.\n");
+    Controller.rumble("---");
+    return;
+  }
   
   //Initialize remaining variables
   double error = target;
@@ -173,13 +203,26 @@ void armPID(double target, double maxIntegral, double tolerance){
   double kP = 8.5;
   double kI = .01;
   double kD = 0.3;
-  LeftBack.setPosition(0,degrees);
+  ArmLeft.setPosition(0,degrees);
+  ArmRight.setPosition(0,degrees);
   //Main loop, when the robot is more than the desired distance from the target
   while(fabs(error)>tolerance){
 
     //Calculate how far the robot is from the target
-    double measuredValue = LeftBack.position(degrees);
+    const double leftPosition = ArmLeft.position(degrees);
+    const double rightPosition = ArmRight.position(degrees);
+    if(!ArmLeft.installed() || !ArmRight.installed() ||
+       !isfinite(leftPosition) || !isfinite(rightPosition)){
+      Arm.stop(brake);
+      printf("Arm PID: arm encoder feedback became unavailable or invalid.\n");
+      Controller.rumble("---");
+      return;
+    }
+    const double measuredValue = (leftPosition+rightPosition)/2.0;
     error=target-measuredValue;
+    if(fabs(error)<=tolerance){
+      break;
+    }
     //Find integral value
     integral+= error*15/1000;
     //Prevent integral windup by capping the maximum integral value
@@ -192,9 +235,7 @@ void armPID(double target, double maxIntegral, double tolerance){
     //Find derivative value
     derivative=(error-lastError)/0.015;
     lastError=error;
-    //Calculate the target speed for the drivetrain
-    total=kP*error+kD*derivative+kI*integral;
-    //Spin drivetrain at the target speed
+    total=fmax(-100, fmin(100, kP*error+kD*derivative+kI*integral));
     
     Arm.spin(forward,total,percent);
     

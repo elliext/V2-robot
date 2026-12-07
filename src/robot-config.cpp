@@ -19,17 +19,17 @@ motor ArmLeft = motor (PORT12, ratio36_1, true);
 motor ArmRight = motor (PORT2, ratio36_1, false);
 motor_group Arm = motor_group(ArmLeft, ArmRight);
 
-motor claw = motor (PORT11, ratio18_1,true);
+motor claw = motor (PORT1, ratio18_1,true);
 
 motor toggleLeft = motor (PORT13, ratio18_1,false);
 motor toggleRight = motor (PORT3, ratio18_1,true);
 
-inertial inertialSensor = inertial(PORT1);
+inertial inertialSensor = inertial(PORT11);
 
 controller Controller = controller(primary);
 
-optical toggleOptical1 = optical(PORT5);
-optical toggleOptical2 = optical(PORT15);
+optical toggleOpticalRight = optical(PORT5);
+optical toggleOpticalLeft = optical(PORT15);
 
 aivision AIVision = aivision(PORT6);
 

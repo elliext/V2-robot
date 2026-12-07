@@ -5,6 +5,7 @@
 using namespace vex;
 
 namespace {
+constexpr double kDriverSteeringScale = 0.6;
 double requestedSpeed = 0;
 double requestedAngle = 0;
 bool precisionMode = false;
@@ -65,7 +66,10 @@ void arcadeDrive(){
   if (fabs(steeringInput) < 5){
     steeringInput = 0;
   }
-  driveInputs(forwardInput, steeringInput);
+  if (steeringInput == 0 && forwardInput == 0){
+    Drive.stop(hold);
+  }
+  driveInputs(forwardInput, steeringInput * kDriverSteeringScale);
 }
 
 void driveInputs(double forwardInput, double steeringInput){

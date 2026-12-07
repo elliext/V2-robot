@@ -21,8 +21,8 @@ extern motor_group Arm;
 extern motor toggleLeft;
 extern motor toggleRight;
 
-extern optical toggleOptical1;
-extern optical toggleOptical2;
+extern optical toggleOpticalRight;
+extern optical toggleOpticalLeft;
 
 extern aivision AIVision;
 

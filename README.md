@@ -24,6 +24,11 @@ The left and right sides provide forward/reverse movement and turning through
 differential drive. Device configuration and drive-control code must use this
 four-motor layout.
 
+Manual driver steering (controller Axis 1) is scaled to 60% before the drive
+mixer, making left/right turns slower. Straight driving (Axis 3), the B-button
+precision-mode scales, autonomous turn PID, and vision-assisted steering are
+unchanged.
+
 ### Motor-Encoder Odometry (Opt-In)
 
 [src/EncoderOdom.cpp](src/EncoderOdom.cpp) and
@@ -443,9 +448,9 @@ Selector tests also cover release-before-confirm and batched, non-clearing redra
 
 ## Active Toggle Autonomous Helper
 
-- **Left optical sensor (`toggleOptical2`):** Brain port **15**, controls the left toggle motor on
+- **Left optical sensor (`toggleOpticalLeft`):** Brain port **15**, controls the left toggle motor on
   port **13**.
-- **Right optical sensor (`toggleOptical1`):** Brain port **5**, controls the right toggle motor on
+- **Right optical sensor (`toggleOpticalRight`):** Brain port **5**, controls the right toggle motor on
   port **3**.
 - During initial match setup, use **Up** to select **Red**, or **Down**
   to select **Blue**, then **A** to confirm.
@@ -564,9 +569,26 @@ Generated build outputs are excluded from Git.
 `drivePID` uses 3.25-inch wheels and a 36-tooth motor gear driving a 60-tooth
 wheel gear. Distance is motor revolutions times wheel circumference divided by
 `5/3`, with no extra calibration factor. Because positive drive commands spin
-the motors in reverse, the `LeftBack` encoder reading is negated before this
-conversion so measured distance and target distance have matching signs.
+the motors in reverse, the average of the `LeftBack` and `RightBack` encoder
+readings is negated before this conversion so measured distance and target
+distance have matching signs. Both encoders reset at the start of each move.
+Missing/disconnected back motors or invalid encoder readings stop the drive
+and report an error. PID gains and turn control are unchanged.
 Test a short move in both directions in open space before running autonomous.
+
+### Arm PID Position Feedback
+
+`armPID(target, maxIntegral, tolerance)` resets and averages the `ArmLeft` and
+`ArmRight` encoders, not a drivetrain encoder. Target and tolerance are motor
+degrees relative to the arm's position when the call starts; positive targets
+command forward rotation and negative targets reverse rotation. These are not
+necessarily physical arm-joint degrees if the arm uses external gearing.
+
+Both motors receive the same PID output, limited to +/-100 percent. Missing
+motors, invalid feedback, or invalid arguments brake the arm and report an error.
+The existing gains are unchanged, and drivetrain encoder positions are untouched.
+This is a blocking helper with no timeout; do not run it concurrently with the
+driver arm-control task. It is not automatically called by the current wing routes.
 
 ### Turn PID Settling and Timeout
 

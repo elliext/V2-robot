@@ -82,7 +82,7 @@ void stopActiveToggle(brakeType mode = coast){
 
 void enableToggleLights(){
   static bool lightsOn = false;
-  for(optical* s : {&toggleOptical1, &toggleOptical2}){
+  for(optical* s : {&toggleOpticalRight, &toggleOpticalLeft}){
     s->objectDetectThreshold(kProximityThreshold);
     s->setLightPower(kLightPowerPct, percent);
     s->setLight(ledState::on);
@@ -104,8 +104,8 @@ void updateOpticalDisplay(){
   }
   firstUpdate = false;
   displayTimer.reset();
-  showOpticalSensor(toggleOptical2,1,"L",previousLeft);
-  showOpticalSensor(toggleOptical1,2,"R",previousRight);
+  showOpticalSensor(toggleOpticalLeft,1,"L",previousLeft);
+  showOpticalSensor(toggleOpticalRight,2,"R",previousRight);
 }
 
 bool activeToggle(vex::competition& competitionState, bool redAlliance){
@@ -115,7 +115,7 @@ bool activeToggle(vex::competition& competitionState, bool redAlliance){
     printf("Active toggle: requires enabled autonomous mode.\n");
     return false;
   }
-  if(!toggleOptical1.installed() || !toggleOptical2.installed()){
+  if(!toggleOpticalRight.installed() || !toggleOpticalLeft.installed()){
     printf("Active toggle: optical sensor missing on port 5 or 15.\n");
     Controller.rumble("---");
     return false;
@@ -129,15 +129,15 @@ bool activeToggle(vex::competition& competitionState, bool redAlliance){
   activeSideState rightState;
   while(competitionState.isEnabled() && competitionState.isAutonomous() &&
         toggleTimer.time(msec) < TIMEOUT_MS){
-    if(!toggleOptical1.installed() || !toggleOptical2.installed()){
+    if(!toggleOpticalRight.installed() || !toggleOpticalLeft.installed()){
       stopActiveToggle();
       printf("Active toggle: optical sensor disconnected.\n");
       Controller.rumble("---");
       return false;
     }
-    leftCompleted = updateActiveSide(toggleLeft, toggleOptical2,
+    leftCompleted = updateActiveSide(toggleLeft, toggleOpticalLeft,
                                     redAlliance, leftState);
-    rightCompleted = updateActiveSide(toggleRight, toggleOptical1,
+    rightCompleted = updateActiveSide(toggleRight, toggleOpticalRight,
                                      redAlliance, rightState);
     if(leftCompleted && rightCompleted){
       stopActiveToggle(brake);
@@ -216,7 +216,7 @@ void motorizedToggleing(bool resetHold){
     if(sensorFault){
       return;
     }
-    if(!toggleOptical1.installed() || !toggleOptical2.installed()){
+    if(!toggleOpticalRight.installed() || !toggleOpticalLeft.installed()){
       stopActiveToggle();
       sensorFault = true;
       printf("Driver active toggle: optical sensor missing on port 5 or 15; release A to retry.\n");
@@ -227,8 +227,8 @@ void motorizedToggleing(bool resetHold){
       enableToggleLights();
       opticalActive = true;
     }
-    updateActiveSide(toggleLeft, toggleOptical2, redAlliance, leftState);
-    updateActiveSide(toggleRight, toggleOptical1, redAlliance, rightState);
+    updateActiveSide(toggleLeft, toggleOpticalLeft, redAlliance, leftState);
+    updateActiveSide(toggleRight, toggleOpticalRight, redAlliance, rightState);
   }
 }
 
