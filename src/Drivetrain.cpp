@@ -44,7 +44,7 @@ void updateDrivetrain(){
     leftVelocity *= 100 / peakVelocity;
     rightVelocity *= 100 / peakVelocity;
   }
-  const double speedScale = precisionMode ? 0.5 : 0.8;
+  const double speedScale = precisionMode ? 0.5 : 0.6;
   leftVelocity *= speedScale;
   rightVelocity *= speedScale;
   LeftDrive.spin(reverse, leftVelocity, percent);
