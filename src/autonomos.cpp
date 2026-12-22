@@ -36,12 +36,13 @@ void scoreRightAllianceGoal(void) {
   claw.spinFor(reverse, 600 , msec, 300, rpm);
 }
 void leftWing(void) {
-  if (!activeToggle()) {
-    return;
-  }
-  turnPID(-75, 20, 0.25);
-  Arm.spinFor(forward, 200, deg, 300, rpm, false);
-  drivePID(15, 20, 0.8);
+  drivePID(24, 20, 0.5);
+  // if (!activeToggle()) {
+  //   return;
+  // }
+  // turnPID(-75, 20, 0.25);
+  // Arm.spinFor(forward, 200, deg, 300, rpm, false);
+  // drivePID(15, 20, 0.8);
 }
 
 void rightWing(void) {

@@ -8,12 +8,16 @@ void ArmControll(bool resetHold){
   static double leftHoldPosition = 0;
   static double rightHoldPosition = 0;
   const double kP = 2.0;
-  const double MAX_HOLD_SPEED = 1;
+  const double MAX_HOLD_SPEED = 0.5;
 
   if(resetHold){
     holdingPosition = false;
   }
-  if(Controller.ButtonL1.pressing()){
+  if(Controller.ButtonL1.pressing() && Controller.ButtonL2.pressing()){
+    holdingPosition = false;
+    Arm.stop(hold);
+  }
+  else if(Controller.ButtonL1.pressing()){
     holdingPosition = false;
     Arm.spin(reverse, 100, percent);
   }

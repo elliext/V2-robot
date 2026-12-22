@@ -1,7 +1,8 @@
 #include "PID.h"
 #include "vex.h"
 #include "robot-config.h"
-void drivePID(double target, double maxIntegral, double tolerance){
+void drivePID(double target, double maxIntegral, double tolerance,
+              vex::competition* driverControl){
   if(!LeftBack.installed() || !RightBack.installed()){
     Drive.stop(brake);
     printf("Drive PID: both back drivetrain motors are required for distance feedback.\n");
@@ -17,15 +18,31 @@ void drivePID(double target, double maxIntegral, double tolerance){
   double lastError = error;
   double total = 0;
 
-  double kP = 3.4;
-  double kI = 0.7;
-  double kD = 0.008;
+  double kP = 6; //3.4
+  double kI = 0.0; //0.7
+  double kD = 0.0; //0.008
+
   const double GEAR_RATIO = (double) 5/3;
   const double WHEEL_CIRCUMFERENCE = 3.25* M_PI;
   LeftBack.setPosition(0,degrees);
   RightBack.setPosition(0,degrees);
+  timer driveTimer;
   //Main loop, when the robot is more than the desired distance from the target
   while(fabs(error)>tolerance){
+    if(driverControl &&
+       (!driverControl->isEnabled() || !driverControl->isDriverControl() ||
+        abs(Controller.Axis3.position())>=10 ||
+        abs(Controller.Axis1.position())>=10)){
+      Drive.stop(brake);
+      printf("Driver PID move: cancelled by sticks or competition mode change.\n");
+      return;
+    }
+    if(driverControl && driveTimer.time(msec)>=5000){
+      Drive.stop(brake);
+      printf("Driver PID move: timed out after 5 seconds.\n");
+      Controller.rumble("---");
+      return;
+    }
 
     //Calculate how far the robot is from the target
     // Positive drive commands use reverse motor rotation.
@@ -42,6 +59,9 @@ void drivePID(double target, double maxIntegral, double tolerance){
     double measuredValue = -averagePosition/360 *
         WHEEL_CIRCUMFERENCE/GEAR_RATIO;
     error=target-measuredValue;
+    if(fabs(error)<=tolerance){
+      break;
+    }
     //Find integral value
     integral+= error*15/1000;
     //Prevent integral windup by capping the maximum integral value

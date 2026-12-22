@@ -566,6 +566,19 @@ Generated build outputs are excluded from Git.
 
 ### Drive PID Distance Feedback
 
+During driver control, press **L1 + L2 together** with the drive sticks centered
+to start one **24-inch forward PID move**. Both buttons must first be released
+after entering driver control and between attempts. Releasing them after the
+move starts does not cancel it. Moving Axis 1 or Axis 3 to magnitude 10 or more,
+leaving enabled driver control, an encoder fault, or a 5-second timeout stops it.
+Manual/vision drive commands cannot compete with the move; vision assist is
+reset before it starts. Individual L1/L2 arm controls remain available, but
+holding both buttons holds the arm instead of moving it.
+
+The optional fourth `drivePID` argument is a pointer to the competition object
+for this driver-only cancellation/timeout behavior. Existing autonomous calls
+omit it and retain their no-timeout behavior.
+
 `drivePID` uses 3.25-inch wheels and a 36-tooth motor gear driving a 60-tooth
 wheel gear. Distance is motor revolutions times wheel circumference divided by
 `5/3`, with no extra calibration factor. Because positive drive commands spin

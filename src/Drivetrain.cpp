@@ -1,6 +1,7 @@
 #include "vex.h"
 #include "Drivetrain.h"
 #include "AssistDrive.h"
+#include "PID.h"
 
 using namespace vex;
 
@@ -87,12 +88,33 @@ int drivetrainTask(void* competition){
   requestedSpeed = 0;
   requestedAngle = 0;
   assistReset();
+  bool shortcutArmed = false;
   while(competitionState.isEnabled() && competitionState.isDriverControl()){
+    const bool l1 = Controller.ButtonL1.pressing();
+    const bool l2 = Controller.ButtonL2.pressing();
+    if(!l1 && !l2){
+      shortcutArmed = true;
+    }
+    if(l1 && l2 && shortcutArmed){
+      shortcutArmed = false;
+      if(abs(Controller.Axis3.position())<10 &&
+         abs(Controller.Axis1.position())<10){
+        assistReset();
+        drivePID(24, 20, 0.5, &competitionState);
+        if(!competitionState.isEnabled() || !competitionState.isDriverControl()){
+          break;
+        }
+      } else {
+        printf("Driver PID move: center drive sticks, release both L buttons, and retry.\n");
+        Controller.rumble("---");
+      }
+    }
     // The assist owns the drivetrain while it is aiming or approaching.
     if(!assistDrive()){
       arcadeDrive();
     }
     wait(20, msec);
   }
+  Drive.stop(brake);
   return 0;
 }
