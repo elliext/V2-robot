@@ -1,278 +1,426 @@
-#include "PID.h"
 #include "vex.h"
-#include "robot-config.h"
-void drivePID(double target, double maxIntegral, double tolerance,
-              vex::competition* driverControl){
-  if(!LeftBack.installed() || !RightBack.installed()){
-    Drive.stop(brake);
-    printf("Drive PID: both back drivetrain motors are required for distance feedback.\n");
-    Controller.rumble("---");
-    return;
+#include "PID.h"
+#include <cmath>
+
+using namespace vex;
+
+namespace {
+double positionOffsetInches = 0;
+
+double degreesToInches(double motorDegrees) {
+  const double wheelCircumference = 3.25 * M_PI;
+  const double gearRatio = 5.0 / 3.0;
+  // Forward travel uses reverse motor rotation on this drivetrain.
+  return -motorDegrees / 360.0 * wheelCircumference / gearRatio;
+}
+
+void stopDT() {
+  Drive.stop(brake);
+}
+
+void spinLeftDT(double power) {
+  LeftDrive.spin(reverse, power, percent);
+}
+
+void spinRightDT(double power) {
+  RightDrive.spin(reverse, power, percent);
+}
+
+void resetPidPosition() {
+  // Keep the motor encoders unchanged so odometry remains continuous.
+  positionOffsetInches += getCurrentPosition();
+}
+
+bool readPidPosition(double &position) {
+  position = getCurrentPosition();
+  if (LeftFront.installed() && LeftBack.installed() &&
+      RightFront.installed() && RightBack.installed() &&
+      std::isfinite(position)) {
+    return true;
   }
-  
-  //Initialize remaining variables
-  double error = target;
+  stopDT();
+  printf("Drive PID: drivetrain encoder feedback unavailable or invalid.\n");
+  Controller.Screen.clearLine(2);
+  Controller.Screen.setCursor(2, 1);
+  Controller.Screen.print("Drive: encoder fault");
+  return false;
+}
 
-  double derivative = 0;
+bool readPidHeading(double &heading) {
+  heading = inertialSensor.rotation(degrees);
+  if (inertialSensor.installed() && !inertialSensor.isCalibrating() &&
+      std::isfinite(heading)) {
+    return true;
+  }
+
+  stopDT();
+  printf("PID: inertial sensor unavailable, calibrating, or invalid.\n");
+  Controller.Screen.clearLine(2);
+  Controller.Screen.setCursor(2, 1);
+  Controller.Screen.print("Drive: IMU not ready");
+  Brain.Screen.setCursor(7, 1);
+  Brain.Screen.print("PID stopped: IMU not ready                 ");
+  return false;
+}
+
+bool spinPidWithHeading(double power, double targetHeading) {
+  double currentHeading;
+  if (!readPidHeading(currentHeading)) return false;
+
+  const double headingKP = 1.0;
+  double correction = headingKP *
+      std::remainder(currentHeading - targetHeading, 360.0);
+  correction = std::fmax(-fabs(power), std::fmin(fabs(power), correction));
+  double leftPower = power - correction;
+  double rightPower = power + correction;
+  double maxPower = std::fmax(fabs(leftPower), fabs(rightPower));
+  if (maxPower > 100) {
+    leftPower *= 100.0 / maxPower;
+    rightPower *= 100.0 / maxPower;
+  }
+  spinLeftDT(leftPower);
+  spinRightDT(rightPower);
+  return true;
+}
+}
+
+//PID function for forwards/backwards motion
+bool drivePID(double targetInches, double kP, double kI, double kD,
+              vex::competition* driverControl) {
+  if (!std::isfinite(targetInches) || !std::isfinite(kP) ||
+      !std::isfinite(kI) || !std::isfinite(kD)) {
+    stopDT();
+    printf("Drive PID: target and gains must be finite.\n");
+    Controller.rumble("---");
+    return false;
+  }
+  double targetHeading;
+  if (!readPidHeading(targetHeading)) return false;
+  double position;
+  if (!readPidPosition(position)) return false;
+
+  resetPidPosition();
+  vex::timer driveTimer;
+
+  double error = targetInches;
   double integral = 0;
-  double lastError = error;
-  double total = 0;
+  double derivative = 0;
 
-  double kP = 6; //3.4
-  double kI = 0.0; //0.7
-  double kD = 0.0; //0.008
+  double lastError = 0;
+  double maxIntegral = 100;
+  int displayCounter = 0;
 
-  const double GEAR_RATIO = (double) 5/3;
-  const double WHEEL_CIRCUMFERENCE = 3.25* M_PI;
-  LeftBack.setPosition(0,degrees);
-  RightBack.setPosition(0,degrees);
-  timer driveTimer;
-  //Main loop, when the robot is more than the desired distance from the target
-  while(fabs(error)>tolerance){
-    if(driverControl &&
-       (!driverControl->isEnabled() || !driverControl->isDriverControl() ||
-        abs(Controller.Axis3.position())>=10 ||
-        abs(Controller.Axis1.position())>=10)){
-      Drive.stop(brake);
+  Controller.Screen.clearLine(1);
+  Controller.Screen.setCursor(1, 1);
+  Controller.Screen.print("Drive P:%.6g", kP);
+
+  while (fabs(error) > 0.5) { //Keep running until you’re within 0.5 inches of your target
+    if (driverControl &&
+        (!driverControl->isEnabled() || !driverControl->isDriverControl() ||
+         abs(Controller.Axis3.position()) >= 10 ||
+         abs(Controller.Axis1.position()) >= 10)) {
+      stopDT();
       printf("Driver PID move: cancelled by sticks or competition mode change.\n");
-      return;
+      return false;
     }
-    if(driverControl && driveTimer.time(msec)>=5000){
-      Drive.stop(brake);
+    if (driverControl && driveTimer.time(msec) >= 5000) {
+      stopDT();
       printf("Driver PID move: timed out after 5 seconds.\n");
       Controller.rumble("---");
-      return;
+      return false;
+    }
+    if (!readPidPosition(position)) return false;
+    error = targetInches - position;
+    if (fabs(error) <= 0.5) break;
+
+    integral += error * 0.020; //add to the integral sum to sum up error over time
+
+    // Anti-windup
+    if (integral > maxIntegral) integral = maxIntegral;
+    if (integral < -1 * maxIntegral) integral = -1 * maxIntegral;
+
+    derivative = (error - lastError) / 0.020; //find the rate of change of the error over time
+    lastError = error;
+
+    double power = (kP * error) + (kI * integral) + (kD * derivative);
+
+    // Clamp output
+    if (power > 100) power = 100;
+    if (power < -100) power = -100;
+
+    if (displayCounter++ % 5 == 0) {
+      Controller.Screen.clearLine(2);
+      Controller.Screen.setCursor(2, 1);
+      Controller.Screen.print("Output:%.6g%%", power);
     }
 
-    //Calculate how far the robot is from the target
-    // Positive drive commands use reverse motor rotation.
-    const double leftPosition = LeftBack.position(degrees);
-    const double rightPosition = RightBack.position(degrees);
-    if(!LeftBack.installed() || !RightBack.installed() ||
-       !isfinite(leftPosition) || !isfinite(rightPosition)){
-      Drive.stop(brake);
-      printf("Drive PID: back motor encoder feedback became unavailable or invalid.\n");
-      Controller.rumble("---");
-      return;
-    }
-    const double averagePosition = (leftPosition+rightPosition)/2.0;
-    double measuredValue = -averagePosition/360 *
-        WHEEL_CIRCUMFERENCE/GEAR_RATIO;
-    error=target-measuredValue;
-    if(fabs(error)<=tolerance){
-      break;
-    }
-    //Find integral value
-    integral+= error*15/1000;
-    //Prevent integral windup by capping the maximum integral value
-    if (integral>maxIntegral){
-      integral=maxIntegral;
-    }
-    if(integral<-maxIntegral){
-      integral=-maxIntegral;
-    }
-    //Find derivative value
-    derivative=(error-lastError)/0.015;
-    lastError=error;
-    //Calculate the target speed for the drivetrain
-    total=kP*error+kD*derivative+kI*integral;
-    //Spin drivetrain at the target speed
-    
-    Drive.spin(reverse,total,percent);
-    
+    if (!spinPidWithHeading(power, targetHeading)) return false;
 
-
-    //Short wait to save resources
-    wait(15, msec);
+    task::sleep(20); // small loop delay
   }
-  //Brake motors after driving is finished
-  Drive.stop(brake);
-  //Short delay to come to a full stop
-  wait(50, msec);
+
+  stopDT();
+  Controller.Screen.clearLine(2);
+  Controller.Screen.setCursor(2, 1);
+  Controller.Screen.print("Drive done");
+  return true;
+
 }
-void turnPID(double target, double maxIntegral, double tolerance, double timeoutMs){
-  if(!isfinite(target) || !isfinite(maxIntegral) || maxIntegral<0 ||
-     !isfinite(tolerance) || tolerance<=0){
-    Drive.stop(brake);
-    printf("Turn PID: target must be finite, integral cap nonnegative, and tolerance positive.\n");
+
+//PID function for rotating clockwise (CW) or counterclockwise (CCW)
+void turnPID(double targetAngle, double kP, double kI, double kD) {
+  if (!std::isfinite(targetAngle) || !std::isfinite(kP) ||
+      !std::isfinite(kI) || !std::isfinite(kD)) {
+    stopDT();
+    printf("Turn PID: target and gains must be finite.\n");
     Controller.rumble("---");
     return;
   }
-  if(!isfinite(timeoutMs) || timeoutMs<0){
-    Drive.stop(brake);
-    printf("Turn PID: timeout must be finite and nonnegative.\n");
-    Controller.rumble("---");
-    return;
-  }
-  if(!inertialSensor.installed() || inertialSensor.isCalibrating()){
-    Drive.stop(brake);
-    printf("Turn PID: inertial sensor is missing or still calibrating.\n");
-    Controller.rumble("---");
-    return;
-  }
-  
-  double error = target;
+  double heading;
+  if (!readPidHeading(heading)) return;
+
+  // Reset inertial rotation value
+  inertialSensor.setRotation(0, degrees);
+
+  // PID state
+  double error = targetAngle;
   double integral = 0;
-  double lastError = error;
-  const double kP = 1.1;
-  const double kI = 0.12;
-  const double kD = 0.12;
-  const double settleTimeMs = 150;
-  const double settleSpeedDegreesPerSecond = 5;
-  
-  const bool timeoutEnabled = timeoutMs>0;
-  timer turnTimer;
-  inertialSensor.setRotation(0,degrees);
-  turnTimer.reset();
-  double previousTimeMs = 0;
-  double settledSinceMs = -1;
-  bool settled = false;
-  bool sensorFault = false;
-  while(true){
-    if(!inertialSensor.installed() || inertialSensor.isCalibrating()){
-      printf("Turn PID: inertial sensor became unavailable during the turn.\n");
-      sensorFault = true;
-      break;
-    }
-    const double measuredValue = inertialSensor.rotation();
-    if(!isfinite(measuredValue)){
-      printf("Turn PID: non-finite inertial rotation during the turn.\n");
-      sensorFault = true;
-      break;
-    }
-    const double elapsedMs = turnTimer.time(msec);
-    const double dt = (elapsedMs-previousTimeMs)/1000.0;
-    error=target-measuredValue;
-    const double derivative = dt>0 ? (error-lastError)/dt : 0;
-    const bool withinTolerance = fabs(error)<=tolerance;
-    if(withinTolerance && fabs(derivative)<=settleSpeedDegreesPerSecond){
-      if(settledSinceMs<0){
-        settledSinceMs = elapsedMs;
-      }
-      if(elapsedMs-settledSinceMs>=settleTimeMs){
-        settled = true;
-        break;
-      }
-    } else {
-      settledSinceMs = -1;
-    }
-    if(timeoutEnabled && elapsedMs>=timeoutMs){
-      break;
-    }
-    if(withinTolerance){
-      integral = 0;
-      Drive.stop(brake);
-    } else {
-      if((error>0 && lastError<0) || (error<0 && lastError>0)){
-        integral = 0;
-      }
-      const double candidateIntegral =
-          fmax(-maxIntegral, fmin(maxIntegral, integral+error*dt));
-      const double candidateOutput =
-          kP*error+kD*derivative+kI*candidateIntegral;
-      // Do not wind up the integral against an already saturated motor command.
-      if(fabs(candidateOutput)<=100 || candidateOutput*error<0){
-        integral = candidateIntegral;
-      }
-      const double total =
-          fmax(-100, fmin(100, kP*error+kD*derivative+kI*integral));
-      LeftDrive.spin(reverse,total,percent);
-      RightDrive.spin(forward,total,percent);
-    }
-    lastError=error;
-    previousTimeMs=elapsedMs;
-    wait(timeoutEnabled ? fmax(0, fmin(15, timeoutMs-turnTimer.time(msec))) :
-                          15, msec);
-  }
-  Drive.stop(brake);
-  if(sensorFault){
-    Controller.rumble("---");
-  } else if(!settled){
-    printf("Turn PID: timed out after %.2f ms; remaining error %.2f degrees; not settled.\n",
-           turnTimer.time(msec), error);
-    Controller.rumble("---");
-  } else {
-    printf("Turn PID: settled at %.2f degrees for target %.2f; error %.2f; elapsed %.2f ms.\n",
-           target-error, target, error, turnTimer.time(msec));
-  }
-  wait(50, msec);
-}
-void armPID(double target, double maxIntegral, double tolerance){
-  if(!isfinite(target) || !isfinite(maxIntegral) || maxIntegral<0 ||
-     !isfinite(tolerance) || tolerance<=0){
-    Arm.stop(brake);
-    printf("Arm PID: target must be finite, integral cap nonnegative, and tolerance positive.\n");
-    Controller.rumble("---");
-    return;
-  }
-  if(!ArmLeft.installed() || !ArmRight.installed()){
-    Arm.stop(brake);
-    printf("Arm PID: both arm motors are required for position feedback.\n");
-    Controller.rumble("---");
-    return;
-  }
-  
-  //Initialize remaining variables
-  double error = target;
-
   double derivative = 0;
+  double lastError = 0;
+  const double maxIntegral = 100;
+
+  // loop til we’re close
+  while (fabs(error) > 2.0) {
+
+    if (!readPidHeading(heading)) return;
+    error = targetAngle - heading;
+    if (fabs(error) <= 2.0) break;
+    integral += error * 0.020;
+
+    if (integral >  maxIntegral) integral =  maxIntegral;
+    if (integral < -maxIntegral) integral = -maxIntegral;
+
+    derivative = (error - lastError) / 0.020;
+    lastError = error;
+
+    //Can uncomment for debugging purposes
+    /*Controller.Screen.clearScreen();
+    Controller.Screen.setCursor(1, 1);
+    Controller.Screen.print(inertialSensor.rotation(degrees));*/
+
+    double power = kP * error + kI * integral + kD * derivative;
+
+    if (power > 100) power = 100;
+    if (power < -100) power = -100;
+
+    spinLeftDT(power);
+    spinRightDT(-power);
+
+    vex::task::sleep(20);
+  }
+
+  Controller.Screen.print("done");
+  Controller.Screen.print(targetAngle);
+
+  stopDT();
+}
+namespace {
+constexpr double testPidKP = 4.5; //3
+constexpr double testPidKI = 0; //0.1
+constexpr double testPidKD = 0.05; //-0.5
+//long distance: kp 5.30 kd 0.15 ki 0
+
+
+}
+
+void displayTestPidGains() {
+  Controller.Screen.clearLine(3);
+  Controller.Screen.setCursor(3, 1);
+  Controller.Screen.print("kP:%.2f kD:%.2f", testPidKP, testPidKD);
+}
+
+bool testPid(double targetInches, double timeSlice, double tolerance) {
+  if (!std::isfinite(targetInches) || !std::isfinite(timeSlice) ||
+      !std::isfinite(tolerance) || timeSlice <= 0 || tolerance < 0) {
+    stopDT();
+    printf("Drive PID: invalid target, time slice, or tolerance.\n");
+    Controller.rumble("---");
+    return false;
+  }
+  double targetHeading;
+  if (!readPidHeading(targetHeading)) return false;
+  double position;
+  if (!readPidPosition(position)) return false;
+  resetPidPosition();
+  double error = targetInches;
   double integral = 0;
-  double lastError = error;
-  double total = 0;
+  double derivative = 0;
+  double lastError = 0;
+  vex::timer encoderDisplayTimer;
+  bool firstEncoderDisplay = true;
+  // vex::timer settleTimer;
+  // bool settling = false;
+  displayTestPidGains();
 
-  double kP = 8.5;
-  double kI = .01;
-  double kD = 0.3;
-  ArmLeft.setPosition(0,degrees);
-  ArmRight.setPosition(0,degrees);
-  //Main loop, when the robot is more than the desired distance from the target
-  while(fabs(error)>tolerance){
+  while (true) {
+  if (!readPidPosition(position)) return false;
+  error = targetInches - position;
+  if (firstEncoderDisplay || encoderDisplayTimer.time(msec) >= 100) {
+    double lfInches = degreesToInches(LeftFront.position(degrees)) - positionOffsetInches;
+    double lbInches = degreesToInches(LeftBack.position(degrees)) - positionOffsetInches;
+    double rfInches = degreesToInches(RightFront.position(degrees)) - positionOffsetInches;
+    double rbInches = degreesToInches(RightBack.position(degrees)) - positionOffsetInches;
 
-    //Calculate how far the robot is from the target
-    const double leftPosition = ArmLeft.position(degrees);
-    const double rightPosition = ArmRight.position(degrees);
-    if(!ArmLeft.installed() || !ArmRight.installed() ||
-       !isfinite(leftPosition) || !isfinite(rightPosition)){
-      Arm.stop(brake);
-      printf("Arm PID: arm encoder feedback became unavailable or invalid.\n");
-      Controller.rumble("---");
-      return;
+    Controller.Screen.clearLine(2);
+    Controller.Screen.setCursor(2, 1);
+    Controller.Screen.print("L:%.1f R:%.1f in",
+                            (lfInches + lbInches) / 2.0,
+                            (rfInches + rbInches) / 2.0);
+    Brain.Screen.setCursor(5, 1);
+    Brain.Screen.print("LF:%.2f LB:%.2f in          ", lfInches, lbInches);
+    Brain.Screen.setCursor(6, 1);
+    Brain.Screen.print("RF:%.2f RB:%.2f in          ", rfInches, rbInches);
+
+    firstEncoderDisplay = false;
+    encoderDisplayTimer.reset();
+  }
+  if (fabs(error) <= tolerance) {
+    break;
+  }
+  /* Temporarily disabled: require 200 ms continuously within tolerance.
+  if (fabs(error) <= tolerance) {
+    if (!settling) {
+      settleTimer.reset();
+      settling = true;
     }
-    const double measuredValue = (leftPosition+rightPosition)/2.0;
-    error=target-measuredValue;
-    if(fabs(error)<=tolerance){
+    if (settleTimer.time(msec) >= 200) {
       break;
     }
-    //Find integral value
-    integral+= error*15/1000;
-    //Prevent integral windup by capping the maximum integral value
-    if (integral>maxIntegral){
-      integral=maxIntegral;
-    }
-    if(integral<-maxIntegral){
-      integral=-maxIntegral;
-    }
-    //Find derivative value
-    derivative=(error-lastError)/0.015;
-    lastError=error;
-    total=fmax(-100, fmin(100, kP*error+kD*derivative+kI*integral));
-    
-    Arm.spin(forward,total,percent);
-    
-    
-
-
-    //Short wait to save resources
-    wait(15, msec);
   }
-  //Brake motors after driving is finished
-  Arm.stop(brake);
-  
-  //Short delay to come to a full stop
-  wait(50, msec);
+  else {
+    settling = false;
+  }
+  */
+
+  //i term
+  integral += error * timeSlice;
+  //d term
+  derivative = (error - lastError) / timeSlice;
+  lastError = error;
+
+  // out
+  double power = testPidKP * error + testPidKI * integral + testPidKD * derivative;
+
+  if (power > 100) power = 100;
+  if (power < -100) power = -100;
+
+  if (!spinPidWithHeading(power, targetHeading)) return false;
+  wait(timeSlice, sec);
+
+  }
+  LeftDrive.stop(coast);
+  RightDrive.stop(coast);
+  Controller.Screen.clearLine(2);
+  Controller.Screen.setCursor(2, 1);
+  Controller.Screen.print("Done: %.2f in", getCurrentPosition());
+  return true;
 }
-/// how PID works:
-//PID is a control loop feedback mechanism that calculates an error value as the difference between a desired setpoint and a measured process variable. It uses three terms to adjust the output: Proportional (P), Integral (I), and Derivative (D).
-// Proportional: The proportional term produces an output value that is proportional to the current error value. It is calculated by multiplying the error by a constant (kP). A larger kP will result in a larger output for a given error, which can help the system respond more quickly to changes, but can also lead to overshooting the target if too high.
-// Integral: The integral term accounts for the accumulation of past errors. It is calculated by summing the error over time and multiplying it by a constant (kI). This term helps eliminate steady-state error, but can also lead to overshooting if too high.
-// Derivative: The derivative term predicts future error based on the rate of change of the error. It is calculated by taking the difference between the current error and the previous error, divided by the time interval, and multiplying it by a constant (kD). This term helps reduce overshooting, but can also introduce noise if too high.
+void testTurnPid(double targetAngle, double timeSlice, double tolerance) {
+  stopDT();
+  if (!std::isfinite(targetAngle) || !std::isfinite(timeSlice) ||
+      !std::isfinite(tolerance) || timeSlice <= 0 || tolerance < 0) {
+    Controller.Screen.clearLine(2);
+    Controller.Screen.setCursor(2, 1);
+    Controller.Screen.print("Turn: invalid input");
+    return;
+  }
+  double heading;
+  if (!readPidHeading(heading)) return;
+
+  const double kp = 1;
+  const double ki = 0.0001;
+  const double kd = 0.04;
+  const double maxPower = 40;
+  const double maxIntegral = 100;
+  const double timeoutSeconds = 5;
+  const double settleSeconds = 0.3;
+  const double maxSettledSpeed = 3; // Degrees per second.
+
+  inertialSensor.setRotation(0, degrees);
+  double error = targetAngle - inertialSensor.rotation(degrees);
+  double lastError = error;
+  double integral = 0;
+  int displayCounter = 0;
+  vex::timer turnTimer;
+  vex::timer settleTimer;
+  bool settling = false;
+  bool settled = false;
+
+  while (!settled && turnTimer.time(sec) < timeoutSeconds) {
+    if (!readPidHeading(heading)) return;
+    error = targetAngle - heading;
+
+    if (error * lastError < 0) integral = 0;
+    integral += error * timeSlice;
+    if (integral > maxIntegral) integral = maxIntegral;
+    if (integral < -maxIntegral) integral = -maxIntegral;
+
+    double derivative = (error - lastError) / timeSlice;
+    lastError = error;
+    double power = kp * error + ki * integral + kd * derivative;
+    if (power > maxPower) power = maxPower;
+    if (power < -maxPower) power = -maxPower;
+
+    if (fabs(error) <= tolerance) {
+      LeftDrive.stop(brake);
+      RightDrive.stop(brake);
+      if (fabs(derivative) <= maxSettledSpeed) {
+        if (!settling) {
+          settleTimer.reset();
+          settling = true;
+        }
+        settled = settleTimer.time(sec) >= settleSeconds;
+      }
+      else {
+        settling = false;
+      }
+    }
+    else {
+      settling = false;
+      // Match motor turn direction to the inertial sensor's rotation sign.
+      spinLeftDT(power);
+      spinRightDT(-power);
+    }
+
+    if (settled) break;
+
+    if (displayCounter++ % 5 == 0) {
+      Controller.Screen.clearLine(2);
+      Controller.Screen.setCursor(2, 1);
+      Controller.Screen.print("Turn:%.1f E:%.1f",
+                              inertialSensor.rotation(degrees), error);
+    }
+
+    wait(timeSlice, sec);
+  }
+
+  LeftDrive.stop(brake);
+  RightDrive.stop(brake);
+  Controller.Screen.clearLine(2);
+  Controller.Screen.setCursor(2, 1);
+  if (settled) {
+    Controller.Screen.print("Turn done:%.1f", inertialSensor.rotation(degrees));
+  }
+  else {
+    Controller.Screen.print("Turn timed out");
+  }
+  Controller.Screen.clearLine(3);
+  Controller.Screen.setCursor(3, 1);
+  Controller.Screen.print("Rotated:%.1f deg", inertialSensor.rotation(degrees));
+}
+
+double getCurrentPosition() {
+  double leftAvg = (LeftFront.position(degrees) + LeftBack.position(degrees)) / 2.0;
+  double rightAvg = (RightFront.position(degrees) + RightBack.position(degrees)) / 2.0;
+  return degreesToInches((leftAvg + rightAvg) / 2.0) - positionOffsetInches;
+}

@@ -45,7 +45,7 @@ void updateDrivetrain(){
     leftVelocity *= 100 / peakVelocity;
     rightVelocity *= 100 / peakVelocity;
   }
-  const double speedScale = precisionMode ? 0.5 : 0.6;
+  const double speedScale = precisionMode ? 0.4 : 0.9;
   leftVelocity *= speedScale;
   rightVelocity *= speedScale;
   LeftDrive.spin(reverse, leftVelocity, percent);
@@ -100,7 +100,7 @@ int drivetrainTask(void* competition){
       if(abs(Controller.Axis3.position())<10 &&
          abs(Controller.Axis1.position())<10){
         assistReset();
-        drivePID(24, 20, 0.5, &competitionState);
+        drivePID(24, 6, 0.15, 0.05, &competitionState);
         if(!competitionState.isEnabled() || !competitionState.isDriverControl()){
           break;
         }

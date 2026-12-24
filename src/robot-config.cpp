@@ -18,10 +18,10 @@ motor ArmLeft = motor (PORT7, ratio36_1, true);
 motor ArmRight = motor (PORT12, ratio36_1, false);
 motor_group Arm = motor_group(ArmLeft, ArmRight);
 
-motor claw = motor (PORT11, ratio18_1,true);
+motor claw = motor (PORT11, ratio6_1,true);
 
-motor toggleLeft = motor (PORT9, ratio18_1,false);
-motor toggleRight = motor (PORT14, ratio18_1,true);
+motor toggleLeft = motor (PORT9, ratio18_1,true);
+motor toggleRight = motor (PORT14, ratio18_1,false);
 
 inertial inertialSensor = inertial(PORT17);
 
