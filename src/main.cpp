@@ -11,6 +11,7 @@
 // ---- END VEXCODE CONFIGURED DEVICES ----
 
 #include "vex.h"
+#include "functions.h"
 #include "autonomos.h"
 #include "auton-selector.h"
 #include "Claw.h"
@@ -43,28 +44,11 @@ void pre_auton(void) {
   selectAuton();
   Drive.setPosition(0,degrees);
   Arm.setPosition(0,degrees);
-  if(inertialSensor.installed()){
-    inertialSensor.calibrate();
-    timer calibrationTimer;
-    while(inertialSensor.isCalibrating() && calibrationTimer.time(msec)<5000){
-      wait(15,msec);
-    }
-    if(!inertialSensor.installed()){
-      printf("Pre-auton: inertial sensor disconnected during calibration.\n");
-      Controller.rumble("---");
-    }
-    else if(inertialSensor.isCalibrating()){
-      printf("Pre-auton: inertial calibration timed out after 5 seconds; autonomous turns remain unavailable while calibrating.\n");
-      Controller.rumble("---");
-    }
-    else{
-      Controller.rumble("..-");
-    }
+  inertialSensor.startCalibration();
+  while(inertialSensor.isCalibrating()) {
+    wait(15, msec);
   }
-  else{
-    printf("Pre-auton: inertial sensor missing on port 1; skipping calibration. Autonomous turns require this sensor.\n");
-    Controller.rumble("---");
-  }
+  Controller.rumble("..-");
   claw.setPosition(0,degrees);
   claw.spin(forward,50,percent);
   enableToggleLights();

@@ -1,5 +1,6 @@
 /* Helps prevent header files from being included multiple times*/
 #pragma once
+#include "functions.h"
 
 namespace vex {
 class competition;
@@ -16,9 +17,12 @@ bool drivePID(double targetInches, double kP = 6, double kI = 0.15, double kD = 
               vex::competition* driverControl = nullptr);
 // Relative turn in degrees: positive clockwise, negative counterclockwise.
 void turnPID(double targetAngle, double kP = 0.5, double kI = 0.005, double kD = 0.04);
+// Shared by testPid and straight autonomous moves; tune these in PID.cpp.
+extern const double testPidKP;
+extern const double testPidKI;
+extern const double testPidKD;
 bool testPid(double targetInches, double timeSlice, double tolerance);
 // Relative turn in degrees: positive clockwise, negative counterclockwise.
 void testTurnPid(double targetAngle, double timeSlice = 0.02, double tolerance = 2.0);
 void displayTestPidGains();
-double getCurrentPosition();
 void updateMotorDisplay();

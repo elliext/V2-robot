@@ -1,5 +1,4 @@
 # include "auton-selector.h"
-# include "Toggle.h"
 AutonWing selectedWing = AutonWing::Right;
 bool redAlliance = true;
 
@@ -45,7 +44,6 @@ void selectAuton(){
         if(Controller.ButtonA.pressing()){
             break;
         }
-        updateOpticalDisplay();
         bool selectionChanged = false;
         if(Controller.ButtonRight.pressing() && !Controller.ButtonLeft.pressing() &&
            selectedWing != AutonWing::Right){

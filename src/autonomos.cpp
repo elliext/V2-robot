@@ -1,4 +1,5 @@
 #include "vex.h"
+#include "functions.h"
 #include "PID.h"
 #include "auton-selector.h"
 #include "autonomos.h"
@@ -36,11 +37,13 @@ void scoreRightAllianceGoal(void) {
   claw.spinFor(reverse, 600 , msec, 300, rpm);
 }
 void leftWing(void) {
-  drivePID(24, 6, 0.5, 0);
+  testTurnPid(-90, 0.02, 0.1);
+  
 }
 
 void rightWing(void) {
-  drivePID(24, 6, 0.5, 0);
+  testTurnPid(-45, 0.02, 0.01);
+
 }
 //Spin for sintax:
 // bool spinFor(

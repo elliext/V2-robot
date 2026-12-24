@@ -129,7 +129,7 @@ Selection redraws are batched and padded instead of clearing the line.
 Console messages beginning with `Auton selector:` report initial selection,
 changes, and confirmation to help diagnose controller input.
 The AI Vision display is paused while this menu is open so it cannot erase the
-buttons; controller optical readings remain live. Vision display resumes after
+buttons. Optical readings are hidden during selection. Vision display resumes after
 pre-autonomous initialization while disabled. Inertial calibration has a 5-second limit and
 reports an error if still calibrating; turns remain unavailable until calibration
 finishes.
@@ -164,8 +164,16 @@ separate output directory and an explicitly approved spare Brain slot.
 
 **Right Wing** always calls `rightWing()` and **Left Wing** always calls
 `leftWing()` in [src/autonomos.cpp](src/autonomos.cpp). Both wing paths call
-`drivePID(24, 6, 0.5, 0)` for now (kP = 6, kI = 0.5, kD = 0): drive forward 24 inches while holding the starting
-IMU heading, then stop with hold braking. Neither path turns, moves the arm, or operates the toggle.
+`testPid(24, 0.02, 0.1)` for now: 24 inches, a 20 ms time step (in seconds),
+and a 0.1-inch tolerance. Edit `testPidKP`,
+`testPidKI`, and `testPidKD` in [src/PID.cpp](src/PID.cpp) (currently 10, 0,
+and 0.05). Both wing PID calls, `testPid()`, and their controller gain
+printouts use those same values. `testPid()` halves power after the +/-100%
+clamp and before heading correction, matching `drivePID()`'s scaling. It checks
+IMU readiness and corrects heading drift to maintain the starting heading.
+Encoder feedback and the existing coast stop are unchanged.
+The routines drive forward 24 inches using encoder distance and IMU heading
+correction, then coast. Neither path turns, moves the arm, or operates the toggle.
 Normal startup confirms alliance and wing before registering motor-control
 competition callbacks, so the path cannot start with an unconfirmed selection.
 Both wing selections currently run the same straight drive regardless of alliance.
@@ -427,7 +435,8 @@ match configuration during initial setup.
 
 ## Optical Sensor Controller Display
 
-Controller lines 1 and 2 show live readings for the left (port 10) and right
+Only while driver control is enabled and **Button A is held**, controller lines
+1 and 2 and the Brain show live readings for the left (port 10) and right
 (port 15) optical sensors:
 
 ```text
@@ -439,12 +448,13 @@ R H:220 B Near:N
 and `Near:N` means it does not. A disconnected sensor shows `sensor missing`
 instead of a numeric reading. Hue is most useful when an object is nearby.
 
-Readings refresh approximately every 100 ms during initial match setup and,
-after pre-autonomous setup finishes, while disabled and in driver control.
-Autonomous pauses optical output so PID controller messages are not overwritten.
-Line 3 remains reserved for the wing name and alliance
-color. The display only reads the sensors; it does not change motor control or
-sensor lighting.
+Readings refresh approximately every 100 ms while A is held in enabled driver
+control. Releasing A or disabling clears the optical readings. Pressing A again
+forces a redraw, even if sensor values have not changed. Startup selection,
+disabled mode, and autonomous do not display optical readings, so autonomous
+PID messages are not overwritten. Optical output does not use controller line 3.
+The display only reads sensors; Button A's existing active-toggle motor control
+is unchanged and still runs while A is held.
 
 Optical lines are written only when their displayed text changes, without
 clearing first. Disconnected sensors still show `sensor missing`, but the same
@@ -562,6 +572,7 @@ action before that verification.
 | [include/robot-config.h](include/robot-config.h) | Device declarations shared by the robot code. |
 | [include/vex.h](include/vex.h) | VEX SDK includes and common macros. |
 | [src/Drivetrain.cpp](src/Drivetrain.cpp) and [src/PID.cpp](src/PID.cpp) | Joystick driving and PID-based movement. |
+| [src/functions.cpp](src/functions.cpp) and [include/functions.h](include/functions.h) | Shared motor-degrees-to-inches conversion, drivetrain position, and thread-safe PID position offsets. |
 | [src/auton-selector.cpp](src/auton-selector.cpp) and [include/auton-selector.h](include/auton-selector.h) | Initial alliance and wing selection; shared settings for autonomous and driver control. |
 | [src/autonomos.cpp](src/autonomos.cpp) | Autonomous path using the selected match configuration. |
 | [src/AIVision.cpp](src/AIVision.cpp) and [src/AprilTag.cpp](src/AprilTag.cpp) | AI Vision display and AprilTag goal identification. |
@@ -574,6 +585,14 @@ Generated build outputs are excluded from Git.
 ## Development
 
 ### Drive PID Distance Feedback
+
+Include [include/functions.h](include/functions.h) to use
+`degreesToInches(motorDegrees)` and `getCurrentPosition()`. Their implementations
+live in [src/functions.cpp](src/functions.cpp), along with the software position
+offset helpers used by PID moves. Both main and autonomous source files include
+this header. `getCurrentPosition()` reports average drivetrain travel in inches
+relative to the latest PID position reset; moving these helpers does not change
+their conversion, encoder, or locking behavior.
 
 During driver control, press **L1 + L2 together** with the drive sticks centered
 to start one **24-inch forward PID move**. Both buttons must first be released
@@ -591,9 +610,18 @@ On successful completion within 0.1 inches of the target, `drivePID` stops all
 four drivetrain motors with hold braking to resist movement until another
 drivetrain command takes over. Fault and cancellation stops still use brake mode.
 Distance PID power is multiplied by 0.5 after the +/-100% clamp and before
-heading correction. The controller's autonomous output display shows this scaled
-power. This applies to both autonomous and driver-triggered distance PID moves;
-turn PID output is unchanged.
+heading correction. This applies to both autonomous and driver-triggered
+distance PID moves; turn PID output is unchanged.
+During autonomous `drivePID` moves and `testPid()` moves, controller line 1 shows
+`Travel:12.34 in`: measured average travel since the move started, not distance
+remaining or a single motor-group reading. It refreshes approximately every
+100 ms and retains the final measured distance after stopping. Line 2 shows
+the actual kP and kI used, and line 3 shows kD; changing the shared tuning
+values updates both the straight-auton control and its printout. Sensor-fault
+warnings replace line 2. Driver-triggered `drivePID` moves do not write normal
+progress messages.
+Optical readings only replace controller lines 1 and 2 while A is held in
+enabled driver control; releasing A clears those optical lines.
 
 `drivePID` uses 3.25-inch wheels and a 36-tooth motor gear driving a 60-tooth
 wheel gear. Distance is motor revolutions times wheel circumference divided by
@@ -620,25 +648,25 @@ The Brain display has one owner after pre-auton:
 [src/RobotDisplay.cpp](src/RobotDisplay.cpp), called by the main loop every 100 ms.
 It selects the screen from the enabled competition mode:
 
-| Mode | Brain screen | Controller lines 1 and 2 |
+| Mode | Brain screen | Controller display |
 | --- | --- | --- |
-| Startup selection | Wing/alliance menu, unchanged | Optical readings |
-| Disabled after setup | Existing AI Vision detection/calibration screen | Optical readings |
-| Enabled driver control | Left/right optical hue, color classification, brightness (%), nearby-object status, selected alliance; missing sensors are labeled | Optical readings; normal driver PID progress does not overwrite them |
-| Enabled autonomous | Four drive motor encoder positions (degrees), each motor's converted travel (inches), current PID move distance, IMU rotation, both arm encoders, claw, and both toggle encoders | Existing PID progress/completion/fault messages; optical refresh is paused |
+| Startup selection | Wing/alliance menu, unchanged | Wing and alliance; no optical readings |
+| Disabled after setup | Existing AI Vision detection/calibration screen | Last status/fault messages retained; no optical refresh |
+| Enabled driver control, A released | Hold-A prompt | No optical readings; last status/fault messages retained unless clearing released optical lines; driver assist can update line 3 |
+| Enabled driver control, A held | Left/right optical hue, color classification, brightness (%), nearby-object status, selected alliance; missing sensors are labeled | Optical readings on lines 1 and 2; driver assist can update line 3 |
+| Enabled autonomous | Four drive motor encoder positions (degrees), each motor's converted travel (inches), current PID move distance, IMU rotation, claw, and both toggle encoders | Measured travel on line 1, kP/kI on line 2, kD on line 3; sensor faults replace line 2 |
 
 The optical Brain screen adapts the template's driver hue/brightness display
 to both V2 sensors, adding proximity and missing-sensor reporting. It does not
-clear the screen after printing. Screens clear once on a mode change; values are
-padded in place on subsequent updates, and optical controller readings are
-forced to redraw when returning from autonomous even if the sensor values match
-their previous values. The autonomous callback clears old optical controller
-lines before printing PID progress.
+clear the screen after printing. Screens clear once on a mode change or optical
+display toggle; values are padded in place on subsequent updates. Optical
+readings are shown only while A is held in enabled driver control. The autonomous callback
+clears old controller lines before starting the selected route.
 
 Per-motor travel is measured from the encoder zero set at startup; signed raw
 motor degrees follow the configured motor directions, while positive converted
 inches mean forward robot travel. `Drive move` uses the software offset from
-the latest distance-PID call. Arm, claw, and toggle values are motor degrees,
+the latest distance-PID call. Claw and toggle values are motor degrees,
 not physical joint angles. Missing/invalid motor readings and missing,
 calibrating, or invalid IMU feedback are labeled instead of displaying a
 success-shaped zero. Telemetry only reads hardware; it never resets encoders or

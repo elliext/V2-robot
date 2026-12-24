@@ -1,25 +1,24 @@
 #include "vex.h"
 #include "PID.h"
+#include "functions.h"
 #include <cmath>
 
 using namespace vex;
 
 namespace {
-double positionOffsetInches = 0;
-vex::mutex positionOffsetMutex;
-
-double readPositionOffset() {
-  positionOffsetMutex.lock();
-  const double offset = positionOffsetInches;
-  positionOffsetMutex.unlock();
-  return offset;
+void displayPidPosition(double position) {
+  Controller.Screen.clearLine(1);
+  Controller.Screen.setCursor(1, 1);
+  Controller.Screen.print("Travel:%.2f in", position);
 }
 
-double degreesToInches(double motorDegrees) {
-  const double wheelCircumference = 3.25 * M_PI;
-  const double gearRatio = 5.0 / 3.0;
-  // Forward travel uses reverse motor rotation on this drivetrain.
-  return -motorDegrees / 360.0 * wheelCircumference / gearRatio;
+void displayPidGains(double kP, double kI, double kD) {
+  Controller.Screen.clearLine(2);
+  Controller.Screen.setCursor(2, 1);
+  Controller.Screen.print("kP:%.2f kI:%.2f", kP, kI);
+  Controller.Screen.clearLine(3);
+  Controller.Screen.setCursor(3, 1);
+  Controller.Screen.print("kD:%.2f", kD);
 }
 
 void stopDT() {
@@ -32,14 +31,6 @@ void spinLeftDT(double power) {
 
 void spinRightDT(double power) {
   RightDrive.spin(reverse, power, percent);
-}
-
-void resetPidPosition() {
-  // Keep the motor encoders unchanged so odometry remains continuous.
-  const double position = getCurrentPosition();
-  positionOffsetMutex.lock();
-  positionOffsetInches += position;
-  positionOffsetMutex.unlock();
 }
 
 bool readPidPosition(double &position) {
@@ -109,7 +100,13 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
   if (!readPidPosition(position)) return false;
 
   resetPidPosition();
+  if (!readPidPosition(position)) return false;
   vex::timer driveTimer;
+  vex::timer displayTimer;
+  if (!driverControl) {
+    displayPidPosition(position);
+    displayPidGains(kP, kI, kD);
+  }
 
   double error = targetInches;
   double integral = 0;
@@ -118,13 +115,6 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
   double lastError = 0;
   double maxIntegral = 100;
   const double toleranceInches = 0.1;
-  int displayCounter = 0;
-
-  if (!driverControl) {
-    Controller.Screen.clearLine(1);
-    Controller.Screen.setCursor(1, 1);
-    Controller.Screen.print("Drive P:%.6g", kP);
-  }
 
   while (fabs(error) > toleranceInches) {
     if (driverControl &&
@@ -143,6 +133,10 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
     }
     if (!readPidPosition(position)) return false;
     error = targetInches - position;
+    if (!driverControl && displayTimer.time(msec) >= 100) {
+      displayPidPosition(position);
+      displayTimer.reset();
+    }
     if (fabs(error) <= toleranceInches) break;
 
     integral += error * 0.020; //add to the integral sum to sum up error over time
@@ -162,23 +156,13 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
 
     power *= 0.5;
 
-    if (!driverControl && displayCounter++ % 5 == 0) {
-      Controller.Screen.clearLine(2);
-      Controller.Screen.setCursor(2, 1);
-      Controller.Screen.print("Output:%.6g%%", power);
-    }
-
     if (!spinPidWithHeading(power, targetHeading)) return false;
 
     task::sleep(20); // small loop delay
   }
 
   Drive.stop(hold);
-  if (!driverControl) {
-    Controller.Screen.clearLine(2);
-    Controller.Screen.setCursor(2, 1);
-    Controller.Screen.print("Drive done");
-  }
+  if (!driverControl) displayPidPosition(position);
   return true;
 
 }
@@ -240,19 +224,14 @@ void turnPID(double targetAngle, double kP, double kI, double kD) {
 
   stopDT();
 }
-namespace {
-constexpr double testPidKP = 4.5; //3
-constexpr double testPidKI = 0; //0.1
-constexpr double testPidKD = 0.05; //-0.5
+const double testPidKP = 8.5; //3
+const double testPidKI = 0.03; //0.1
+const double testPidKD = 0.1; //-0.5
 //long distance: kp 5.30 kd 0.15 ki 0
 
 
-}
-
 void displayTestPidGains() {
-  Controller.Screen.clearLine(3);
-  Controller.Screen.setCursor(3, 1);
-  Controller.Screen.print("kP:%.2f kD:%.2f", testPidKP, testPidKD);
+  displayPidGains(testPidKP, testPidKI, testPidKD);
 }
 
 bool testPid(double targetInches, double timeSlice, double tolerance) {
@@ -282,17 +261,7 @@ bool testPid(double targetInches, double timeSlice, double tolerance) {
   if (!readPidPosition(position)) return false;
   error = targetInches - position;
   if (firstEncoderDisplay || encoderDisplayTimer.time(msec) >= 100) {
-    const double offset = readPositionOffset();
-    double lfInches = degreesToInches(LeftFront.position(degrees)) - offset;
-    double lbInches = degreesToInches(LeftBack.position(degrees)) - offset;
-    double rfInches = degreesToInches(RightFront.position(degrees)) - offset;
-    double rbInches = degreesToInches(RightBack.position(degrees)) - offset;
-
-    Controller.Screen.clearLine(2);
-    Controller.Screen.setCursor(2, 1);
-    Controller.Screen.print("L:%.1f R:%.1f in",
-                            (lfInches + lbInches) / 2.0,
-                            (rfInches + rbInches) / 2.0);
+    displayPidPosition(position);
     firstEncoderDisplay = false;
     encoderDisplayTimer.reset();
   }
@@ -326,15 +295,15 @@ bool testPid(double targetInches, double timeSlice, double tolerance) {
   if (power > 100) power = 100;
   if (power < -100) power = -100;
 
+  power *= 0.5;
+
   if (!spinPidWithHeading(power, targetHeading)) return false;
   wait(timeSlice, sec);
 
   }
   LeftDrive.stop(coast);
   RightDrive.stop(coast);
-  Controller.Screen.clearLine(2);
-  Controller.Screen.setCursor(2, 1);
-  Controller.Screen.print("Done: %.2f in", getCurrentPosition());
+  displayPidPosition(position);
   return true;
 }
 void testTurnPid(double targetAngle, double timeSlice, double tolerance) {
@@ -431,12 +400,6 @@ void testTurnPid(double targetAngle, double timeSlice, double tolerance) {
   Controller.Screen.print("Rotated:%.1f deg", inertialSensor.rotation(degrees));
 }
 
-double getCurrentPosition() {
-  double leftAvg = (LeftFront.position(degrees) + LeftBack.position(degrees)) / 2.0;
-  double rightAvg = (RightFront.position(degrees) + RightBack.position(degrees)) / 2.0;
-  return degreesToInches((leftAvg + rightAvg) / 2.0) - readPositionOffset();
-}
-
 namespace {
 bool formatMotorPosition(motor& device, char* text, size_t size) {
   if (!device.installed()) {
@@ -501,10 +464,6 @@ void updateMotorDisplay() {
 
   char left[20];
   char right[20];
-  formatMotorPosition(ArmLeft, left, sizeof(left));
-  formatMotorPosition(ArmRight, right, sizeof(right));
-  snprintf(text, sizeof(text), "Arm L:%s R:%s deg", left, right);
-  Brain.Screen.printAt(10, 172, true, "%-46s", text);
   formatMotorPosition(claw, left, sizeof(left));
   snprintf(text, sizeof(text), "Claw: %s deg", left);
   Brain.Screen.printAt(10, 196, true, "%-46s", text);
