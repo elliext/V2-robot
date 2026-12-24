@@ -33,17 +33,36 @@ const char* colorName(double h){
 }
 
 
-void showOpticalSensor(optical& sensor, int line, const char* side, char* previous){
+void showOpticalSensor(optical& sensor, int line, const char* side, char* previous,
+                       bool showBrain, bool forceRefresh){
   char text[64];
+  const int brainY = line == 1 ? 84 : 156;
+  const char* name = line == 1 ? "Left" : "Right";
   if(!sensor.installed()){
     snprintf(text, sizeof(text), "%s: sensor missing", side);
+    if(showBrain){
+      char detail[64];
+      snprintf(detail, sizeof(detail), "%s optical: sensor missing", name);
+      Brain.Screen.printAt(10, brainY, true, "%-46s", detail);
+      Brain.Screen.printAt(10, brainY + 24, true, "%-46s", "");
+    }
   }
   else{
     const double hue = sensor.hue();
+    const bool near = sensor.isNearObject();
     snprintf(text, sizeof(text), "%s H:%3.0f %s Near:%s", side, hue, colorName(hue),
-             sensor.isNearObject() ? "Y" : "N");
+             near ? "Y" : "N");
+    if(showBrain){
+      char detail[64];
+      snprintf(detail, sizeof(detail), "%s optical: hue %.1f  color %s",
+               name, hue, colorName(hue));
+      Brain.Screen.printAt(10, brainY, true, "%-46s", detail);
+      snprintf(detail, sizeof(detail), "Brightness: %.1f%%  Near object: %s",
+               sensor.brightness(), near ? "YES" : "NO");
+      Brain.Screen.printAt(10, brainY + 24, true, "%-46s", detail);
+    }
   }
-  if(strcmp(text, previous)==0){
+  if(!forceRefresh && strcmp(text, previous)==0){
     return;
   }
   Controller.Screen.setCursor(line,1);
@@ -94,18 +113,23 @@ void enableToggleLights(){
 }
 
 
-void updateOpticalDisplay(){
+void updateOpticalDisplay(bool showBrain, bool forceRefresh){
   static timer displayTimer;
   static bool firstUpdate = true;
   static char previousLeft[64] = "";
   static char previousRight[64] = "";
-  if(!firstUpdate && displayTimer.time(msec) < 100){
+  if(!forceRefresh && !firstUpdate && displayTimer.time(msec) < 100){
     return;
   }
   firstUpdate = false;
   displayTimer.reset();
-  showOpticalSensor(toggleOpticalLeft,1,"L",previousLeft);
-  showOpticalSensor(toggleOpticalRight,2,"R",previousRight);
+  if(showBrain){
+    Brain.Screen.printAt(10, 24, true, "Driver: optical sensors");
+    Brain.Screen.printAt(10, 48, true, "Target alliance: %-4s", redAlliance ? "RED" : "BLUE");
+    Brain.Screen.printAt(10, 220, true, "Colors: R=red B=blue Y=yellow ?=unknown");
+  }
+  showOpticalSensor(toggleOpticalLeft,1,"L",previousLeft,showBrain,forceRefresh);
+  showOpticalSensor(toggleOpticalRight,2,"R",previousRight,showBrain,forceRefresh);
 }
 
 bool activeToggle(vex::competition& competitionState, bool redAlliance){

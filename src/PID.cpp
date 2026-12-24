@@ -6,6 +6,14 @@ using namespace vex;
 
 namespace {
 double positionOffsetInches = 0;
+vex::mutex positionOffsetMutex;
+
+double readPositionOffset() {
+  positionOffsetMutex.lock();
+  const double offset = positionOffsetInches;
+  positionOffsetMutex.unlock();
+  return offset;
+}
 
 double degreesToInches(double motorDegrees) {
   const double wheelCircumference = 3.25 * M_PI;
@@ -28,7 +36,10 @@ void spinRightDT(double power) {
 
 void resetPidPosition() {
   // Keep the motor encoders unchanged so odometry remains continuous.
-  positionOffsetInches += getCurrentPosition();
+  const double position = getCurrentPosition();
+  positionOffsetMutex.lock();
+  positionOffsetInches += position;
+  positionOffsetMutex.unlock();
 }
 
 bool readPidPosition(double &position) {
@@ -58,8 +69,6 @@ bool readPidHeading(double &heading) {
   Controller.Screen.clearLine(2);
   Controller.Screen.setCursor(2, 1);
   Controller.Screen.print("Drive: IMU not ready");
-  Brain.Screen.setCursor(7, 1);
-  Brain.Screen.print("PID stopped: IMU not ready                 ");
   return false;
 }
 
@@ -108,13 +117,16 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
 
   double lastError = 0;
   double maxIntegral = 100;
+  const double toleranceInches = 0.1;
   int displayCounter = 0;
 
-  Controller.Screen.clearLine(1);
-  Controller.Screen.setCursor(1, 1);
-  Controller.Screen.print("Drive P:%.6g", kP);
+  if (!driverControl) {
+    Controller.Screen.clearLine(1);
+    Controller.Screen.setCursor(1, 1);
+    Controller.Screen.print("Drive P:%.6g", kP);
+  }
 
-  while (fabs(error) > 0.5) { //Keep running until you’re within 0.5 inches of your target
+  while (fabs(error) > toleranceInches) {
     if (driverControl &&
         (!driverControl->isEnabled() || !driverControl->isDriverControl() ||
          abs(Controller.Axis3.position()) >= 10 ||
@@ -131,7 +143,7 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
     }
     if (!readPidPosition(position)) return false;
     error = targetInches - position;
-    if (fabs(error) <= 0.5) break;
+    if (fabs(error) <= toleranceInches) break;
 
     integral += error * 0.020; //add to the integral sum to sum up error over time
 
@@ -148,7 +160,9 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
     if (power > 100) power = 100;
     if (power < -100) power = -100;
 
-    if (displayCounter++ % 5 == 0) {
+    power *= 0.5;
+
+    if (!driverControl && displayCounter++ % 5 == 0) {
       Controller.Screen.clearLine(2);
       Controller.Screen.setCursor(2, 1);
       Controller.Screen.print("Output:%.6g%%", power);
@@ -159,10 +173,12 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
     task::sleep(20); // small loop delay
   }
 
-  stopDT();
-  Controller.Screen.clearLine(2);
-  Controller.Screen.setCursor(2, 1);
-  Controller.Screen.print("Drive done");
+  Drive.stop(hold);
+  if (!driverControl) {
+    Controller.Screen.clearLine(2);
+    Controller.Screen.setCursor(2, 1);
+    Controller.Screen.print("Drive done");
+  }
   return true;
 
 }
@@ -266,21 +282,17 @@ bool testPid(double targetInches, double timeSlice, double tolerance) {
   if (!readPidPosition(position)) return false;
   error = targetInches - position;
   if (firstEncoderDisplay || encoderDisplayTimer.time(msec) >= 100) {
-    double lfInches = degreesToInches(LeftFront.position(degrees)) - positionOffsetInches;
-    double lbInches = degreesToInches(LeftBack.position(degrees)) - positionOffsetInches;
-    double rfInches = degreesToInches(RightFront.position(degrees)) - positionOffsetInches;
-    double rbInches = degreesToInches(RightBack.position(degrees)) - positionOffsetInches;
+    const double offset = readPositionOffset();
+    double lfInches = degreesToInches(LeftFront.position(degrees)) - offset;
+    double lbInches = degreesToInches(LeftBack.position(degrees)) - offset;
+    double rfInches = degreesToInches(RightFront.position(degrees)) - offset;
+    double rbInches = degreesToInches(RightBack.position(degrees)) - offset;
 
     Controller.Screen.clearLine(2);
     Controller.Screen.setCursor(2, 1);
     Controller.Screen.print("L:%.1f R:%.1f in",
                             (lfInches + lbInches) / 2.0,
                             (rfInches + rbInches) / 2.0);
-    Brain.Screen.setCursor(5, 1);
-    Brain.Screen.print("LF:%.2f LB:%.2f in          ", lfInches, lbInches);
-    Brain.Screen.setCursor(6, 1);
-    Brain.Screen.print("RF:%.2f RB:%.2f in          ", rfInches, rbInches);
-
     firstEncoderDisplay = false;
     encoderDisplayTimer.reset();
   }
@@ -422,5 +434,82 @@ void testTurnPid(double targetAngle, double timeSlice, double tolerance) {
 double getCurrentPosition() {
   double leftAvg = (LeftFront.position(degrees) + LeftBack.position(degrees)) / 2.0;
   double rightAvg = (RightFront.position(degrees) + RightBack.position(degrees)) / 2.0;
-  return degreesToInches((leftAvg + rightAvg) / 2.0) - positionOffsetInches;
+  return degreesToInches((leftAvg + rightAvg) / 2.0) - readPositionOffset();
+}
+
+namespace {
+bool formatMotorPosition(motor& device, char* text, size_t size) {
+  if (!device.installed()) {
+    snprintf(text, size, "MISSING");
+    return false;
+  }
+  const double position = device.position(degrees);
+  if (!std::isfinite(position)) {
+    snprintf(text, size, "INVALID");
+    return false;
+  }
+  snprintf(text, size, "%.1f", position);
+  return true;
+}
+
+bool showDriveMotor(motor& device, const char* name, int y) {
+  char position[20];
+  char text[64];
+  const bool valid = formatMotorPosition(device, position, sizeof(position));
+  if (valid) {
+    snprintf(text, sizeof(text), "%s: %s deg / %.2f in", name, position,
+             degreesToInches(device.position(degrees)));
+  }
+  else {
+    snprintf(text, sizeof(text), "%s: %s", name, position);
+  }
+  Brain.Screen.printAt(10, y, true, "%-46s", text);
+  return valid;
+}
+}
+
+void updateMotorDisplay() {
+  Brain.Screen.printAt(10, 24, true, "Autonomous: motor measurements");
+  const bool lfValid = showDriveMotor(LeftFront, "LF", 44);
+  const bool lbValid = showDriveMotor(LeftBack, "LB", 64);
+  const bool rfValid = showDriveMotor(RightFront, "RF", 84);
+  const bool rbValid = showDriveMotor(RightBack, "RB", 104);
+  char text[64];
+  const double position = getCurrentPosition();
+  if (lfValid && lbValid && rfValid && rbValid && std::isfinite(position)) {
+    snprintf(text, sizeof(text), "Drive move: %.2f in", position);
+  }
+  else {
+    snprintf(text, sizeof(text), "Drive move: feedback unavailable");
+  }
+  Brain.Screen.printAt(10, 128, true, "%-46s", text);
+
+  const double heading = inertialSensor.rotation(degrees);
+  if (!inertialSensor.installed()) {
+    snprintf(text, sizeof(text), "IMU: MISSING");
+  }
+  else if (inertialSensor.isCalibrating()) {
+    snprintf(text, sizeof(text), "IMU: CALIBRATING");
+  }
+  else if (!std::isfinite(heading)) {
+    snprintf(text, sizeof(text), "IMU: INVALID");
+  }
+  else {
+    snprintf(text, sizeof(text), "IMU rotation: %.1f deg", heading);
+  }
+  Brain.Screen.printAt(10, 148, true, "%-46s", text);
+
+  char left[20];
+  char right[20];
+  formatMotorPosition(ArmLeft, left, sizeof(left));
+  formatMotorPosition(ArmRight, right, sizeof(right));
+  snprintf(text, sizeof(text), "Arm L:%s R:%s deg", left, right);
+  Brain.Screen.printAt(10, 172, true, "%-46s", text);
+  formatMotorPosition(claw, left, sizeof(left));
+  snprintf(text, sizeof(text), "Claw: %s deg", left);
+  Brain.Screen.printAt(10, 196, true, "%-46s", text);
+  formatMotorPosition(toggleLeft, left, sizeof(left));
+  formatMotorPosition(toggleRight, right, sizeof(right));
+  snprintf(text, sizeof(text), "Toggle L:%s R:%s deg", left, right);
+  Brain.Screen.printAt(10, 220, true, "%-46s", text);
 }

@@ -72,7 +72,7 @@ Verify these constants against the physical drivetrain. The average left/right
 travel estimates center motion; midpoint heading and arc correction account
 for turns. It assumes the robot does not slide sideways.
 
-Front encoders are used because the existing PID code resets the back encoder.
+Odometry uses the front encoders; distance PID preserves all hardware encoders.
 The inertial `heading()` reading is independent of the `rotation()` reading
 reset by `turnPID()`. Do not reset front motor positions, change inertial heading,
 or recalibrate while tracking; reinitialize at a known pose afterward. Update
@@ -130,9 +130,15 @@ Console messages beginning with `Auton selector:` report initial selection,
 changes, and confirmation to help diagnose controller input.
 The AI Vision display is paused while this menu is open so it cannot erase the
 buttons; controller optical readings remain live. Vision display resumes after
-pre-autonomous initialization. Inertial calibration has a 5-second limit and
+pre-autonomous initialization while disabled. Inertial calibration has a 5-second limit and
 reports an error if still calibrating; turns remain unavailable until calibration
 finishes.
+The controller rumbles two short pulses followed by one long pulse when IMU
+calibration completes successfully during pre-auton. A missing/disconnected IMU
+or calibration timeout produces three long error pulses instead, with no ready rumble.
+After selection confirmation, pre-auton zeros all four drivetrain motor encoder
+positions without moving the motors. This runs once at program startup, not at
+every autonomous enable.
 
 The initial configuration is Right Wing, Red. The selected `selectedWing` and
 `redAlliance` settings in [include/auton-selector.h](include/auton-selector.h)
@@ -158,16 +164,16 @@ separate output directory and an explicitly approved spare Brain slot.
 
 **Right Wing** always calls `rightWing()` and **Left Wing** always calls
 `leftWing()` in [src/autonomos.cpp](src/autonomos.cpp). Both wing paths call
-`activeToggle()` first with the selected color and return if it fails.
+`drivePID(24, 6, 0.5, 0)` for now (kP = 6, kI = 0.5, kD = 0): drive forward 24 inches while holding the starting
+IMU heading, then stop with hold braking. Neither path turns, moves the arm, or operates the toggle.
 Normal startup confirms alliance and wing before registering motor-control
 competition callbacks, so the path cannot start with an unconfirmed selection.
-The selected wing, not alliance color, determines the path. Both functions are declared in
+Both wing selections currently run the same straight drive regardless of alliance.
+Both functions are declared in
 [include/autonomos.h](include/autonomos.h) and can also be called directly
-from an autonomous case. The current Right Wing path turns +75 degrees; Left Wing
-turns -75 degrees. Both then start the arm's 200-degree movement without waiting
-and drive 15 inches. These existing route commands are unchanged by the selector
-update. The separate scoring helpers remain available but are not currently
-called by either wing. Verify both routes on the physical field before competition.
+from an autonomous case. The separate scoring helpers remain available but are
+not currently called by either wing. Verify the straight drive on the physical
+field before competition.
 
 On `test`, `make test` also runs [AutonTest.cpp](https://github.com/elliext/V2-robot/blob/test/tests/AutonTest.cpp) against the
 actual selector and autonomous code with fake controller/touchscreen inputs and motors.
@@ -188,8 +194,10 @@ detection.
 
 This display enables **pre-trained AI model detection and AprilTag detection**
 (color detection stays off). It shows detected class names, IDs, confidence
-scores, and center coordinates on the Brain screen during initial match setup
-and after pre-autonomous setup. See [AprilTag Goal Detection](#apriltag-goal-detection)
+scores, and center coordinates on the Brain screen after pre-autonomous setup
+while disabled. Driver and autonomous modes use the telemetry screens described
+under [Competition Telemetry and IRA PID Comparison](#competition-telemetry-and-ira-pid-comparison).
+See [AprilTag Goal Detection](#apriltag-goal-detection)
 for the tag line.
 It does not steer, approach objects, change autonomous paths, or assign an
 assist button. Existing controller optical readouts and driver controls remain
@@ -419,12 +427,12 @@ match configuration during initial setup.
 
 ## Optical Sensor Controller Display
 
-Controller lines 1 and 2 show live readings for the left (port 15) and right
-(port 5) optical sensors:
+Controller lines 1 and 2 show live readings for the left (port 10) and right
+(port 15) optical sensors:
 
 ```text
-L H:25.0 Near:Y
-R H:220.0 Near:N
+L H: 25 Y Near:Y
+R H:220 B Near:N
 ```
 
 `H` is the hue in degrees; `Near:Y` means the sensor detects a nearby object,
@@ -432,8 +440,9 @@ and `Near:N` means it does not. A disconnected sensor shows `sensor missing`
 instead of a numeric reading. Hue is most useful when an object is nearby.
 
 Readings refresh approximately every 100 ms during initial match setup and,
-after pre-autonomous setup finishes, while disabled, in autonomous, and in
-driver control. Line 3 remains reserved for the wing name and alliance
+after pre-autonomous setup finishes, while disabled and in driver control.
+Autonomous pauses optical output so PID controller messages are not overwritten.
+Line 3 remains reserved for the wing name and alliance
 color. The display only reads the sensors; it does not change motor control or
 sensor lighting.
 
@@ -578,75 +587,94 @@ holding both buttons holds the arm instead of moving it.
 The optional fourth `drivePID` argument is a pointer to the competition object
 for this driver-only cancellation/timeout behavior. Existing autonomous calls
 omit it and retain their no-timeout behavior.
+On successful completion within 0.1 inches of the target, `drivePID` stops all
+four drivetrain motors with hold braking to resist movement until another
+drivetrain command takes over. Fault and cancellation stops still use brake mode.
+Distance PID power is multiplied by 0.5 after the +/-100% clamp and before
+heading correction. The controller's autonomous output display shows this scaled
+power. This applies to both autonomous and driver-triggered distance PID moves;
+turn PID output is unchanged.
 
 `drivePID` uses 3.25-inch wheels and a 36-tooth motor gear driving a 60-tooth
 wheel gear. Distance is motor revolutions times wheel circumference divided by
 `5/3`, with no extra calibration factor. Because positive drive commands spin
-the motors in reverse, the average of the `LeftBack` and `RightBack` encoder
-readings is negated before this conversion so measured distance and target
-distance have matching signs. Both encoders reset at the start of each move.
-Missing/disconnected back motors or invalid encoder readings stop the drive
+the motors in reverse, the average of all four drivetrain encoder readings is
+negated before this conversion so measured distance and target distance have
+matching signs. Each move captures a software position offset instead of
+resetting the hardware encoders, preserving continuous readings for odometry.
+Missing/disconnected drive motors or invalid encoder readings stop the drive
 and report an error. PID gains and turn control are unchanged.
 Test a short move in both directions in open space before running autonomous.
 
-### Arm PID Position Feedback
+### Competition Telemetry and IRA PID Comparison
 
-`armPID(target, maxIntegral, tolerance)` resets and averages the `ArmLeft` and
-`ArmRight` encoders, not a drivetrain encoder. Target and tolerance are motor
-degrees relative to the arm's position when the call starts; positive targets
-command forward rotation and negative targets reverse rotation. These are not
-necessarily physical arm-joint degrees if the arm uses external gearing.
+Compared with the [IRA Summer Template](https://github.com/IRA-Programming/IRA-Summer-Template/tree/3cf08f5cd284824c53e2740bc3b58d3fbef62220),
+V2 already includes the necessary drive/turn PID declarations, distance conversion,
+motor-side commands, integral limits, output limits, and 20 ms control loops.
+V2 retains its four-motor layout, reversed forward-drive convention, heading
+correction, encoder-preserving software offset, sensor checks, and existing
+gains. The template's six-motor configuration, hardware encoder resets, and
+70% drive-output scaling are not imported.
 
-Both motors receive the same PID output, limited to +/-100 percent. Missing
-motors, invalid feedback, or invalid arguments brake the arm and report an error.
-The existing gains are unchanged, and drivetrain encoder positions are untouched.
-This is a blocking helper with no timeout; do not run it concurrently with the
-driver arm-control task. It is not automatically called by the current wing routes.
+The Brain display has one owner after pre-auton:
+[src/RobotDisplay.cpp](src/RobotDisplay.cpp), called by the main loop every 100 ms.
+It selects the screen from the enabled competition mode:
 
-### Turn PID Settling and Timeout
+| Mode | Brain screen | Controller lines 1 and 2 |
+| --- | --- | --- |
+| Startup selection | Wing/alliance menu, unchanged | Optical readings |
+| Disabled after setup | Existing AI Vision detection/calibration screen | Optical readings |
+| Enabled driver control | Left/right optical hue, color classification, brightness (%), nearby-object status, selected alliance; missing sensors are labeled | Optical readings; normal driver PID progress does not overwrite them |
+| Enabled autonomous | Four drive motor encoder positions (degrees), each motor's converted travel (inches), current PID move distance, IMU rotation, both arm encoders, claw, and both toggle encoders | Existing PID progress/completion/fault messages; optical refresh is paused |
 
-`turnPID(target, maxIntegral, tolerance, timeoutMs)` accepts an optional fourth
-parameter in milliseconds. Omit it or use `0` for no timeout:
+The optical Brain screen adapts the template's driver hue/brightness display
+to both V2 sensors, adding proximity and missing-sensor reporting. It does not
+clear the screen after printing. Screens clear once on a mode change; values are
+padded in place on subsequent updates, and optical controller readings are
+forced to redraw when returning from autonomous even if the sensor values match
+their previous values. The autonomous callback clears old optical controller
+lines before printing PID progress.
 
-```cpp
-turnPID(90, 20, 0.5);        // No timeout.
-turnPID(90, 20, 0.5, 3000);  // Brake after at most 3 seconds of turning.
-turnPID(90, 20, 0.5, 4500);  // Allow up to 4.5 seconds, including settling.
-```
+Per-motor travel is measured from the encoder zero set at startup; signed raw
+motor degrees follow the configured motor directions, while positive converted
+inches mean forward robot travel. `Drive move` uses the software offset from
+the latest distance-PID call. Arm, claw, and toggle values are motor degrees,
+not physical joint angles. Missing/invalid motor readings and missing,
+calibrating, or invalid IMU feedback are labeled instead of displaying a
+success-shaped zero. Telemetry only reads hardware; it never resets encoders or
+commands motors.
 
-Turns now require 150 continuous milliseconds inside the requested angle
-tolerance with an estimated angular speed no greater than 5 degrees/second.
-Entering tolerance applies braking; if the angle drifts out again, correction
-resumes and the settling interval restarts. Merely crossing the target no longer
-counts as success. The existing gains remain unchanged.
+AI Vision's full-screen diagnostics and touch calibration are paused during
+enabled driver/autonomous modes so they cannot erase telemetry. Vision-assisted
+driving continues to use its own sensor snapshots; its control behavior is
+unchanged. Calibrate the AI Vision display while disabled.
 
-The integral is capped at both `-maxIntegral` and `+maxIntegral`, cleared when
-the error changes sign or enters tolerance, and prevented from accumulating
-against output saturation. Motor output is limited to +/-100 percent.
-Integral/derivative calculations use measured elapsed time.
+### Arm Position Holding
 
-A timed-out turn brakes the drivetrain, prints the remaining error, and rumbles
-the controller, even if the angle is within tolerance but has not settled.
-Successful turns print the measured angle, error, and elapsed time. The existing
-50 ms delay follows final braking. Invalid target, integral cap, tolerance, or
-timeout inputs are rejected with braking and an error notification. Sensor
-availability and finite rotation are checked throughout each turn.
-With no timeout, a turn that never settles can keep running. Current wing-path
-calls still omit the timeout; supplying `4500` as the fourth argument is necessary
-to apply a 4.5-second limit. A larger timeout does not itself improve accuracy.
-These changes address premature completion and windup, not physical drivetrain
-variation: repeated hardware tests and gain tuning are still required.
-On `test`, `make test` runs [TurnPIDTest.cpp](https://github.com/elliext/V2-robot/blob/test/tests/TurnPIDTest.cpp) against the actual
-PID code with scripted inertial readings. It covers settling, resumed correction
-after overshoot, both turn directions, deadlines, output limits, and sensor/input
-faults. These tests verify controller logic, not physical turn accuracy.
+The current driver arm controller uses independent P-only holding for `ArmLeft`
+and `ArmRight` when no arm command is pressed. It does not expose an `armPID`
+autonomous helper; the IRA template does not supply one either. The telemetry
+change does not alter arm control.
+
+### Turn PID Feedback
+
+The current signature is `turnPID(targetAngle, kP, kI, kD)` with defaults
+`0.5`, `0.005`, and `0.04`. All arguments after the angle are gains, not
+integral caps, tolerances, or timeouts. For example, `turnPID(90)` uses the
+defaults; `turnPID(90, 0.6, 0.005, 0.04)` overrides the proportional gain.
+It brakes after reaching the existing 2-degree tolerance, caps the integral
+at +/-100, and limits output to +/-100%. This helper has no settling interval
+or timeout; these behaviors are unchanged by the display update.
+
+`testTurnPid(targetAngle, timeSlice, tolerance)` is the separate existing turn
+helper with a 5-second timeout and 300 ms settling requirement. Its arguments
+are not interchangeable with those of `turnPID`.
 
 Positive turn targets are clockwise (right); negative targets are
 counterclockwise (left), matching the inertial sensor's signed rotation.
-The inertial sensor is currently configured on Brain port **1** and must finish
+The inertial sensor is currently configured on Brain port **17** and must finish
 calibrating while the robot is stationary. Turns are rejected if the sensor
-is missing or still calibrating. The +90-degree autonomous test explicitly uses
-a 3000 ms timeout; other calls retain their chosen timeout behavior.
+is missing or still calibrating.
 
 - Keep motor ports, gear cartridges, and reversal settings consistent with the
   physical V2 robot.

@@ -19,6 +19,7 @@
 #include "Toggle.h"
 #include "AIVision.h"
 #include "AssistDrive.h"
+#include "RobotDisplay.h"
 using namespace vex;
 
 // A global instance of competition                          
@@ -40,6 +41,7 @@ void pre_auton(void) {
   
   vexcodeInit();
   selectAuton();
+  Drive.setPosition(0,degrees);
   Arm.setPosition(0,degrees);
   if(inertialSensor.installed()){
     inertialSensor.calibrate();
@@ -47,16 +49,23 @@ void pre_auton(void) {
     while(inertialSensor.isCalibrating() && calibrationTimer.time(msec)<5000){
       wait(15,msec);
     }
-    if(inertialSensor.isCalibrating()){
+    if(!inertialSensor.installed()){
+      printf("Pre-auton: inertial sensor disconnected during calibration.\n");
+      Controller.rumble("---");
+    }
+    else if(inertialSensor.isCalibrating()){
       printf("Pre-auton: inertial calibration timed out after 5 seconds; autonomous turns remain unavailable while calibrating.\n");
       Controller.rumble("---");
+    }
+    else{
+      Controller.rumble("..-");
     }
   }
   else{
     printf("Pre-auton: inertial sensor missing on port 1; skipping calibration. Autonomous turns require this sensor.\n");
+    Controller.rumble("---");
   }
   claw.setPosition(0,degrees);
-  Controller.rumble("..-");
   claw.spin(forward,50,percent);
   enableToggleLights();
   updateAIVisionDisplay();
@@ -100,10 +109,9 @@ int main() {
   // Set up callbacks for autonomous and driver control periods.
   Competition.autonomous(autonomous);
   Competition.drivercontrol(usercontrol);
-  // Prevent main from exiting with an infinite loop.
-  while (true) { 
-    updateOpticalDisplay();
-    updateAIVisionDisplay();
+  // Only this loop owns the Brain screen after pre-auton.
+  while (true) {
+    updateRobotDisplay(Competition);
     wait(100, msec);
   }
 }

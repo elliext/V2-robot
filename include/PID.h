@@ -21,3 +21,4 @@ bool testPid(double targetInches, double timeSlice, double tolerance);
 void testTurnPid(double targetAngle, double timeSlice = 0.02, double tolerance = 2.0);
 void displayTestPidGains();
 double getCurrentPosition();
+void updateMotorDisplay();
