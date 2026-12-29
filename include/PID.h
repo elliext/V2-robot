@@ -21,7 +21,10 @@ void turnPID(double targetAngle, double kP = 0.5, double kI = 0.005, double kD =
 extern const double testPidKP;
 extern const double testPidKI;
 extern const double testPidKD;
-bool testPid(double targetInches, double timeSlice, double tolerance);
+// timeSlice is seconds; timeoutMs is milliseconds (defaults to 5 seconds).
+// Timeout brakes the drivetrain and returns false; success still coasts.
+bool testPid(double targetInches, double timeSlice, double tolerance,
+             double timeoutMs = 5000);
 // Relative turn in degrees: positive clockwise, negative counterclockwise.
 void testTurnPid(double targetAngle, double timeSlice = 0.02, double tolerance = 2.0);
 void displayTestPidGains();

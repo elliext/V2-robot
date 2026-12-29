@@ -591,6 +591,55 @@ Generated build outputs are excluded from Git.
 
 ## Development
 
+### Goal Hugging
+
+[src/Hugging.cpp](src/Hugging.cpp) and [include/Hugging.h](include/Hugging.h)
+provide an autonomous-only forward push with a gentle left/right wiggle.
+The header is included in autonomous code, but no existing route calls it.
+Position the front of the robot close to the goal before calling it:
+
+```cpp
+if (!hugging(2500, 20, 0.8, 20)) {
+  return;
+}
+```
+
+Parameters (all optional) are **timeout in milliseconds** (2500), **maximum
+power** (20), **contact current per motor in amps** (0.8), and **maximum contact
+motor-shaft speed in rpm** (20). Power is a voltage cap: 20 means at most 2.4 V
+per side, not a velocity target. Each side varies between half and all of the
+cap over a 400 ms wiggle cycle; neither side reverses.
+
+After ignoring the first 300 ms of startup load, all four drivetrain motors must
+simultaneously have current at or above the threshold and absolute speed at or
+below the threshold for 400 ms continuously. Any loss of that condition resets
+confirmation. A single current peak, only one loaded side, or wheels still
+spinning does not count. Voltage is measured for diagnostics, not used as proof
+of resistance. Minimum motor current, maximum absolute speed, and peak measured
+voltage are printed to the console every 200 ms without replacing the controller
+action list.
+
+On contact the drivetrain brakes and logs `Hugging: contact` to the completed
+action displays. Timeout, invalid inputs, missing/non-finite motor feedback, or
+leaving enabled autonomous also brake, report the reason, and return `false`.
+This function does not move the arm or claw and requires no inertial sensor.
+
+**Contact is a heuristic, not verified goal alignment.** A jam or another
+obstacle can also produce this condition, while spinning wheels may prevent
+success even against a goal. There is no reliable automatic "best peak" from
+voltage alone. Start with low power and a short timeout; observe free-driving
+and seated current/speed readings on the real robot, then tune the thresholds.
+The defaults are uncalibrated starting values and may time out. Do not lower
+the current threshold below normal driving load or raise the speed threshold
+enough to accept normal travel; if the readings overlap, use a physical contact
+or distance sensor rather than relying on this heuristic.
+
+Production compilation and isolated host checks cover the startup delay,
+continuous contact confirmation and reset, forward-only alternating voltage
+commands and caps, one-sided/spinning-wheel rejection, motor feedback faults,
+timeouts, mode cancellation, invalid inputs, and success-only logging. These
+checks do not establish physical contact-detection accuracy.
+
 ### Swing Turns
 
 [src/SwingTurn.cpp](src/SwingTurn.cpp) adapts swing-side selection from
@@ -716,6 +765,25 @@ invalid feedback, and input validation. These are logic checks with an idealized
 13-inch differential-drive model, not measured hardware performance.
 
 ### Drive PID Distance Feedback
+
+`testPid(targetInches, timeSlice, tolerance, timeoutMs)` accepts an optional
+fourth argument for its timeout in **milliseconds**, defaulting to **5000**.
+The time slice remains in **seconds** and tolerance remains in **inches**:
+
+```cpp
+testPid(24, 0.02, 0.1, 3000);
+```
+
+This allows up to 3 seconds to reach the target. Timeout brakes the drivetrain,
+shows `Drive: timed out` on the controller, reports the timeout to the console,
+and returns `false` without logging a completed action. The loop sleep is capped
+by the remaining timeout. Timeout values must be finite and greater than zero.
+Successful moves retain their existing coast stop, gains, and heading correction.
+Three-argument calls use the 5-second default. The Right Wing call explicitly
+uses 3000 ms and continues to the next arm command when the move returns,
+including on timeout. It does not branch on the return value, so other reported
+PID failures also allow the route to continue. Callers that need to abort can
+check the boolean result and return explicitly.
 
 Include [include/functions.h](include/functions.h) to use
 `degreesToInches(motorDegrees)` and `getCurrentPosition()`. Their implementations

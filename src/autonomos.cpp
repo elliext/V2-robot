@@ -7,6 +7,7 @@
 #include "RobotDisplay.h"
 #include "Boomerang.h"
 #include "SwingTurn.h"
+#include "Hugging.h"
 
 using namespace vex;
 extern vex::competition Competition;
@@ -55,16 +56,15 @@ void rightWing(void) {
     return;
   }
   Arm.spinFor(reverse, 300, degrees, 70, velocityUnits::pct, false);
-  boomerang(9.98,13.18,40,6000,true,0.6,30);
+  boomerang(9.83,13.20,40,6000,true,0.6,60);//30
+  testPid(1, 0.02, 0.5,3000);
   Arm.spinFor(forward, 270, degrees, 70, velocityUnits::pct, false);
   claw.spin(reverse, 300, rpm);
   wait(1000, msec);
   claw.spin(forward, 300, rpm);
   wait(500, msec);
-  swing(30,1,6000,30);
-  drivePID(-24,4,0.0001,0.1);
-  turnPID(45, 0.8, 0.0001, 0.1);
-
+  drivePID(-3,4,0.0001,0.1);
+  drivePID(3,4,0.0001,0.1);
   // boomerang(0,-5,0,6000,false,0.4,30);
 
   

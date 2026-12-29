@@ -242,11 +242,13 @@ void displayTestPidGains() {
   displayPidGains(testPidKP, testPidKI, testPidKD);
 }
 
-bool testPid(double targetInches, double timeSlice, double tolerance) {
+bool testPid(double targetInches, double timeSlice, double tolerance,
+             double timeoutMs) {
   if (!std::isfinite(targetInches) || !std::isfinite(timeSlice) ||
-      !std::isfinite(tolerance) || timeSlice <= 0 || tolerance < 0) {
+      !std::isfinite(tolerance) || timeSlice <= 0 || tolerance < 0 ||
+      !std::isfinite(timeoutMs) || timeoutMs <= 0) {
     stopDT();
-    printf("Drive PID: invalid target, time slice, or tolerance.\n");
+    printf("Drive PID: invalid target, time slice, tolerance, or timeout.\n");
     Controller.rumble("---");
     return false;
   }
@@ -259,6 +261,7 @@ bool testPid(double targetInches, double timeSlice, double tolerance) {
   double integral = 0;
   double derivative = 0;
   double lastError = 0;
+  vex::timer driveTimer;
   vex::timer encoderDisplayTimer;
   bool firstEncoderDisplay = true;
   // vex::timer settleTimer;
@@ -266,6 +269,15 @@ bool testPid(double targetInches, double timeSlice, double tolerance) {
   displayTestPidGains();
 
   while (true) {
+  if (driveTimer.time(msec) >= timeoutMs) {
+    stopDT();
+    printf("Drive PID: timed out after %.1f ms.\n", timeoutMs);
+    Controller.Screen.clearLine(2);
+    Controller.Screen.setCursor(2, 1);
+    Controller.Screen.print("Drive: timed out");
+    Controller.rumble("---");
+    return false;
+  }
   if (!readPidPosition(position)) return false;
   error = targetInches - position;
   if (firstEncoderDisplay || encoderDisplayTimer.time(msec) >= 100) {
@@ -306,7 +318,10 @@ bool testPid(double targetInches, double timeSlice, double tolerance) {
   power *= 0.5;
 
   if (!spinPidWithHeading(power, targetHeading)) return false;
-  wait(timeSlice, sec);
+  const double remainingMs = timeoutMs - driveTimer.time(msec);
+  if (remainingMs > 0) {
+    wait(std::fmin(timeSlice, remainingMs / 1000.0), sec);
+  }
 
   }
   LeftDrive.stop(coast);
