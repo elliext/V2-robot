@@ -1,18 +1,22 @@
 #include "vex.h"
 #include "PID.h"
 #include "functions.h"
+#include "RobotDisplay.h"
 #include <cmath>
 
 using namespace vex;
+extern vex::competition Competition;
 
 namespace {
 void displayPidPosition(double position) {
+  if (Competition.isEnabled() && Competition.isAutonomous()) return;
   Controller.Screen.clearLine(1);
   Controller.Screen.setCursor(1, 1);
   Controller.Screen.print("Travel:%.2f in", position);
 }
 
 void displayPidGains(double kP, double kI, double kD) {
+  if (Competition.isEnabled() && Competition.isAutonomous()) return;
   Controller.Screen.clearLine(2);
   Controller.Screen.setCursor(2, 1);
   Controller.Screen.print("kP:%.2f kI:%.2f", kP, kI);
@@ -163,6 +167,7 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
 
   Drive.stop(hold);
   if (!driverControl) displayPidPosition(position);
+  logAutonAction("Drive PID", targetInches, "inches");
   return true;
 
 }
@@ -219,10 +224,13 @@ void turnPID(double targetAngle, double kP, double kI, double kD) {
     vex::task::sleep(20);
   }
 
-  Controller.Screen.print("done");
-  Controller.Screen.print(targetAngle);
+  if (!Competition.isEnabled() || !Competition.isAutonomous()) {
+    Controller.Screen.print("done");
+    Controller.Screen.print(targetAngle);
+  }
 
   stopDT();
+  logAutonAction("Turn PID", targetAngle, "degrees");
 }
 const double testPidKP = 8.5; //3
 const double testPidKI = 0.03; //0.1
@@ -304,6 +312,7 @@ bool testPid(double targetInches, double timeSlice, double tolerance) {
   LeftDrive.stop(coast);
   RightDrive.stop(coast);
   displayPidPosition(position);
+  logAutonAction("Drive PID", targetInches, "inches");
   return true;
 }
 void testTurnPid(double targetAngle, double timeSlice, double tolerance) {
@@ -375,7 +384,8 @@ void testTurnPid(double targetAngle, double timeSlice, double tolerance) {
 
     if (settled) break;
 
-    if (displayCounter++ % 5 == 0) {
+    if ((!Competition.isEnabled() || !Competition.isAutonomous()) &&
+        displayCounter++ % 5 == 0) {
       Controller.Screen.clearLine(2);
       Controller.Screen.setCursor(2, 1);
       Controller.Screen.print("Turn:%.1f E:%.1f",
@@ -387,17 +397,24 @@ void testTurnPid(double targetAngle, double timeSlice, double tolerance) {
 
   LeftDrive.stop(brake);
   RightDrive.stop(brake);
-  Controller.Screen.clearLine(2);
-  Controller.Screen.setCursor(2, 1);
   if (settled) {
-    Controller.Screen.print("Turn done:%.1f", inertialSensor.rotation(degrees));
+    if (!Competition.isEnabled() || !Competition.isAutonomous()) {
+      Controller.Screen.clearLine(2);
+      Controller.Screen.setCursor(2, 1);
+      Controller.Screen.print("Turn done:%.1f", inertialSensor.rotation(degrees));
+    }
+    logAutonAction("Turn PID", targetAngle, "degrees");
   }
   else {
+    Controller.Screen.clearLine(2);
+    Controller.Screen.setCursor(2, 1);
     Controller.Screen.print("Turn timed out");
   }
-  Controller.Screen.clearLine(3);
-  Controller.Screen.setCursor(3, 1);
-  Controller.Screen.print("Rotated:%.1f deg", inertialSensor.rotation(degrees));
+  if (!Competition.isEnabled() || !Competition.isAutonomous()) {
+    Controller.Screen.clearLine(3);
+    Controller.Screen.setCursor(3, 1);
+    Controller.Screen.print("Rotated:%.1f deg", inertialSensor.rotation(degrees));
+  }
 }
 
 namespace {

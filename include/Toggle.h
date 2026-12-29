@@ -4,7 +4,9 @@
 void motorizedToggleing(bool resetHold = false);
 void passiveToggleing();
 int toggleTask(void* competition);
-bool activeToggle(vex::competition& competition, bool redAlliance);
+enum class ToggleSide { Both, Left, Right };
+bool activeToggle(vex::competition& competition, bool redAlliance,
+                  ToggleSide side = ToggleSide::Both);
 void updateOpticalDisplay(bool showBrain = false, bool forceRefresh = false);
 void enableToggleLights();
 

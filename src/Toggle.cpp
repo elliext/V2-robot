@@ -1,6 +1,7 @@
 #include "vex.h"
 #include "Toggle.h"
 #include "auton-selector.h"
+#include "RobotDisplay.h"
 #include <initializer_list>
 
 using namespace vex;
@@ -13,9 +14,12 @@ constexpr double kRedLo    = 350, kRedHi    = 24;   // wraps around 0
 constexpr double kYellowLo = 24,  kYellowHi = 70;
 constexpr double kBlueLo   = 100, kBlueHi   = 350;
 constexpr int kTargetStableMs = 100;
+constexpr int kTargetOverrunMs = 30;
+constexpr int kToggleLoopMs = 10;
 
 struct activeSideState {
   bool trackingTarget = false;
+  bool brakingTarget = false;
   timer targetTimer;
 };
 
@@ -76,11 +80,20 @@ bool updateActiveSide(motor& toggleMotor, optical& sensor, bool redAlliance,
   const double hue = sensor.hue();
   const bool targetColor = redAlliance ? isRed(hue) : isBlue(hue);
   if(sensor.isNearObject() && targetColor){
-    toggleMotor.stop(brake);
     if(!state.trackingTarget){
       state.targetTimer.reset();
       state.trackingTarget = true;
+      state.brakingTarget = false;
     }
+    if(!state.brakingTarget){
+      if(state.targetTimer.time(msec) < kTargetOverrunMs){
+        toggleMotor.spin(reverse,100,percent);
+        return false;
+      }
+      state.brakingTarget = true;
+      state.targetTimer.reset();
+    }
+    toggleMotor.stop(brake);
     return state.targetTimer.time(msec) >= kTargetStableMs;
   }
   state.trackingTarget = false;
@@ -132,15 +145,19 @@ void updateOpticalDisplay(bool showBrain, bool forceRefresh){
   showOpticalSensor(toggleOpticalRight,2,"R",previousRight,showBrain,forceRefresh);
 }
 
-bool activeToggle(vex::competition& competitionState, bool redAlliance){
+bool activeToggle(vex::competition& competitionState, bool redAlliance,
+                  ToggleSide side){
   const double TIMEOUT_MS = 2000;
+  const bool useLeft = side != ToggleSide::Right;
+  const bool useRight = side != ToggleSide::Left;
   stopActiveToggle();
   if(!competitionState.isEnabled() || !competitionState.isAutonomous()){
     printf("Active toggle: requires enabled autonomous mode.\n");
     return false;
   }
-  if(!toggleOpticalRight.installed() || !toggleOpticalLeft.installed()){
-    printf("Active toggle: optical sensor missing on port 5 or 15.\n");
+  if((useRight && !toggleOpticalRight.installed()) ||
+     (useLeft && !toggleOpticalLeft.installed())){
+    printf("Active toggle: required optical sensor missing.\n");
     Controller.rumble("---");
     return false;
   }
@@ -153,28 +170,36 @@ bool activeToggle(vex::competition& competitionState, bool redAlliance){
   activeSideState rightState;
   while(competitionState.isEnabled() && competitionState.isAutonomous() &&
         toggleTimer.time(msec) < TIMEOUT_MS){
-    if(!toggleOpticalRight.installed() || !toggleOpticalLeft.installed()){
+    if((useRight && !toggleOpticalRight.installed()) ||
+       (useLeft && !toggleOpticalLeft.installed())){
       stopActiveToggle();
       printf("Active toggle: optical sensor disconnected.\n");
       Controller.rumble("---");
       return false;
     }
-    leftCompleted = updateActiveSide(toggleLeft, toggleOpticalLeft,
-                                    redAlliance, leftState);
-    rightCompleted = updateActiveSide(toggleRight, toggleOpticalRight,
-                                     redAlliance, rightState);
-    if(leftCompleted && rightCompleted){
+    if(useLeft){
+      leftCompleted = updateActiveSide(toggleLeft, toggleOpticalLeft,
+                                      redAlliance, leftState);
+    }
+    if(useRight){
+      rightCompleted = updateActiveSide(toggleRight, toggleOpticalRight,
+                                       redAlliance, rightState);
+    }
+    if((!useLeft || leftCompleted) && (!useRight || rightCompleted)){
       stopActiveToggle(brake);
+      logAutonAction(side == ToggleSide::Left ? "Left toggle: complete" :
+                     side == ToggleSide::Right ? "Right toggle: complete" :
+                     "Both toggles: complete");
       return true;
     }
-    wait(20,msec);
+    wait(kToggleLoopMs,msec);
   }
   stopActiveToggle();
   printf("Active toggle: %s; left %s, right %s.\n",
          competitionState.isEnabled() && competitionState.isAutonomous() ?
              "timed out" : "autonomous ended",
-         leftCompleted ? "complete" : "incomplete",
-         rightCompleted ? "complete" : "incomplete");
+         !useLeft ? "skipped" : leftCompleted ? "complete" : "incomplete",
+         !useRight ? "skipped" : rightCompleted ? "complete" : "incomplete");
   Controller.rumble("---");
   return false;
 }
@@ -262,7 +287,7 @@ int toggleTask(void* competition){
   motorizedToggleing(true);
   while(competitionState.isEnabled() && competitionState.isDriverControl()){
     motorizedToggleing();
-    wait(20, msec);
+    wait(kToggleLoopMs, msec);
   }
   motorizedToggleing(true);
   return 0;

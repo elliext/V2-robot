@@ -4,6 +4,9 @@
 #include "auton-selector.h"
 #include "autonomos.h"
 #include "Toggle.h"
+#include "RobotDisplay.h"
+#include "Boomerang.h"
+#include "SwingTurn.h"
 
 using namespace vex;
 extern vex::competition Competition;
@@ -37,12 +40,35 @@ void scoreRightAllianceGoal(void) {
   claw.spinFor(reverse, 600 , msec, 300, rpm);
 }
 void leftWing(void) {
-  testTurnPid(-90, 0.02, 0.1);
+  // if (!activeToggle(Competition, redAlliance, ToggleSide::Left)) {
+  //   return;
+  // }
+  turnPID(40, 0.8, 0.0001, 0.1);
+  Arm.spinFor(reverse, 200, degrees, 90, velocityUnits::pct, false);
+  boomerang(0,24,0,6000,true,0,30);
+  // testPid(17, 0.02, 0.1);
   
 }
 
 void rightWing(void) {
-  testTurnPid(-45, 0.02, 0.01);
+  if (!activeToggle(Competition, redAlliance, ToggleSide::Left)) {
+    return;
+  }
+  Arm.spinFor(reverse, 300, degrees, 70, velocityUnits::pct, false);
+  boomerang(9.98,13.18,40,6000,true,0.6,30);
+  Arm.spinFor(forward, 270, degrees, 70, velocityUnits::pct, false);
+  claw.spin(reverse, 300, rpm);
+  wait(1000, msec);
+  claw.spin(forward, 300, rpm);
+  wait(500, msec);
+  swing(30,1,6000,30);
+  drivePID(-24,4,0.0001,0.1);
+  turnPID(45, 0.8, 0.0001, 0.1);
+
+  // boomerang(0,-5,0,6000,false,0.4,30);
+
+  
+  
 
 }
 //Spin for sintax:
@@ -65,6 +91,7 @@ void rightWing(void) {
 /*---------------------------------------------------------------------------*/
 
 void autonomous(void) {
+  resetAutonDisplay();
   Controller.Screen.clearLine(1);
   Controller.Screen.clearLine(2);
   switch(selectedWing) {

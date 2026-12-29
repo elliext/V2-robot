@@ -163,24 +163,19 @@ Any isolated motor-free selection program must be implemented on `test`, with a
 separate output directory and an explicitly approved spare Brain slot.
 
 **Right Wing** always calls `rightWing()` and **Left Wing** always calls
-`leftWing()` in [src/autonomos.cpp](src/autonomos.cpp). Both wing paths call
-`testPid(24, 0.02, 0.1)` for now: 24 inches, a 20 ms time step (in seconds),
-and a 0.1-inch tolerance. Edit `testPidKP`,
-`testPidKI`, and `testPidKD` in [src/PID.cpp](src/PID.cpp) (currently 10, 0,
-and 0.05). Both wing PID calls, `testPid()`, and their controller gain
-printouts use those same values. `testPid()` halves power after the +/-100%
-clamp and before heading correction, matching `drivePID()`'s scaling. It checks
-IMU readiness and corrects heading drift to maintain the starting heading.
-Encoder feedback and the existing coast stop are unchanged.
-The routines drive forward 24 inches using encoder distance and IMU heading
-correction, then coast. Neither path turns, moves the arm, or operates the toggle.
+`leftWing()` in [src/autonomos.cpp](src/autonomos.cpp). Left Wing first calls
+`activeToggle(Competition, redAlliance, ToggleSide::Left)` to operate only the
+left toggle with the selected alliance color and returns if it fails. The right
+toggle stays stopped, and its optical sensor is not required.
+On success, it calls `testTurnPid(30, 0.02, 0.1)`. Right Wing calls
+`testTurnPid(-45, 0.02, 0.01)` without operating the toggle.
 Normal startup confirms alliance and wing before registering motor-control
 competition callbacks, so the path cannot start with an unconfirmed selection.
-Both wing selections currently run the same straight drive regardless of alliance.
+Alliance color selects the toggle target; it does not mirror the turns.
 Both functions are declared in
 [include/autonomos.h](include/autonomos.h) and can also be called directly
 from an autonomous case. The separate scoring helpers remain available but are
-not currently called by either wing. Verify the straight drive on the physical
+not currently called by either wing. Verify the routes on the physical
 field before competition.
 
 On `test`, `make test` also runs [AutonTest.cpp](https://github.com/elliext/V2-robot/blob/test/tests/AutonTest.cpp) against the
@@ -476,14 +471,18 @@ Selector tests also cover release-before-confirm and batched, non-clearing redra
   The controller displays the wing name and alliance. The default color is Red.
   Color selection affects the active toggle only; it does not mirror existing
   autonomous routes.
-- Both **Right Wing** and **Left Wing** call the active toggle at the beginning
-  of the route. To use it in another autonomous sequence, position
+- **Left Wing** calls the left-only active toggle at the beginning of the route
+  and only turns if the left sensor confirms the selected color. The right
+  toggle stays stopped. **Right Wing** does not call it. To use both toggles in another autonomous sequence, position
   the robot at the toggles, stop the drivetrain, and call `activeToggle()`.
 - Each toggle runs independently in reverse at **100%** until its sensor
   detects a nearby object of the selected color. It keeps turning when no object
   is detected; the autonomous timeout or releasing the driver button stops it.
-- When a side detects the selected color nearby, its motor brakes instead of
-  coasting. Each side must keep detecting the target for at least **100 ms**.
+- When a side first detects the selected color nearby, it keeps spinning for
+  **30 ms**, then brakes instead of coasting. It confirms the color for another
+  **100 ms** before reporting success (at least 130 ms total continuous detection).
+  Losing the color or proximity resets this sequence. The autonomous and driver
+  toggle loops run every 10 ms; timing is approximate and subject to scheduling.
   Both sides are checked throughout the action: a side resumes turning if the
   color or proximity is lost, even after it was previously confirmed. Autonomous
   succeeds only when both sides are currently confirmed, and leaves both motors
@@ -500,7 +499,9 @@ Verify detection under competition lighting
 and tune the hue thresholds and `TIMEOUT_MS` in [src/Toggle.cpp](src/Toggle.cpp)
 on the robot. Braking reduces overshoot but must still be checked on the robot;
 test the 100% setting and `kTargetStableMs` carefully. Both independent wing
-paths automatically invoke the active toggle before turning and driving.
+paths remain separate; only Left Wing invokes the active toggle before turning.
+Its left-only call retains the same 30 ms overrun, 100 ms color confirmation, 2-second timeout,
+braking, and error handling; a missing right optical sensor does not block it.
 
 ### Calling the Active Toggle from an Autonomous Sequence
 
@@ -518,6 +519,12 @@ or the 2-second timeout ends. It returns `true` on success and `false` on a
 timeout, sensor failure, or an invalid/ended autonomous mode, so the sequence can
 avoid continuing after a failure. Position the robot at the toggles and stop
 drivetrain motion before calling it.
+
+To operate only the left toggle, use
+`activeToggle(Competition, redAlliance, ToggleSide::Left)` from
+[include/Toggle.h](include/Toggle.h). Use `ToggleSide::Right` for right-only.
+The optional side argument defaults to `ToggleSide::Both`, so existing
+two-argument and no-argument calls still operate both toggles.
 
 ## Getting Started
 
@@ -584,6 +591,130 @@ Generated build outputs are excluded from Git.
 
 ## Development
 
+### Swing Turns
+
+[src/SwingTurn.cpp](src/SwingTurn.cpp) adapts swing-side selection from
+[RW-Template's MIT-licensed `swing()`](https://github.com/richardbwang/RW-Template/blob/c7e3f9962ce15858f0d8de81fe1890b7ba8b499c/src/motor-control.cpp).
+The copyright/license notice is retained in the source.
+[include/SwingTurn.h](include/SwingTurn.h) is included in autonomous code,
+but existing routes are unchanged and do not call it automatically.
+
+```cpp
+if (!swing(45, 1, 4000, 30)) {
+  return;
+}
+```
+
+Parameters are **relative turn degrees**, **drive direction** (`1` forward,
+`-1` backward), **timeout in milliseconds**, and **maximum power percent**
+(optional, defaults to 40). Positive degrees mean clockwise. Angles are measured
+from the heading at the start of each call, without resetting the IMU. Unlike
+RW's original API, this adaptation does not take an absolute heading, voltage
+limit, or `exit`/chaining flag; it always stops at the end.
+
+| Call | Held/pivot side | Moving side initially |
+| --- | --- | --- |
+| `swing(45, 1, 4000, 30)` | Right | Left forward |
+| `swing(-45, 1, 4000, 30)` | Left | Right forward |
+| `swing(45, -1, 4000, 30)` | Left | Right backward |
+| `swing(-45, -1, 4000, 30)` | Right | Left backward |
+
+The moving side may reverse briefly to correct overshoot; the pivot side stays
+held throughout. A swing moves the robot's center around the held wheel side,
+not around the drivetrain center like a point turn. Allow extra clearance.
+
+This blocking routine requires enabled autonomous, an installed/calibrated IMU,
+and all four drive motors installed. It holds both sides after remaining within
+2 degrees at no more than 5 degrees/second for 250 ms, then logs `Swing` in the
+completed-action display. Invalid inputs, sensor faults, timeouts, or competition
+mode changes brake both sides, print an error, rumble, and return `false`.
+
+Start at a 30% cap and tune `swingKP` and `swingKD` near the top of
+[src/SwingTurn.cpp](src/SwingTurn.cpp) on the robot. These are independent
+starting gains, not certified values; no extra half-power scaling is applied.
+Verify both turn signs and forward/backward approaches before using it near
+field objects. Do not continue a sequence after it returns `false`.
+Production compilation and isolated host simulation checks cover all four
+turn/direction combinations, relative angles across 360 degrees, zero turns,
+fixed pivot sides, power caps, hold stops, timeouts, mode cancellation, bad
+sensor feedback, and input validation. These are logic checks, not physical
+hardware tuning or accuracy guarantees.
+
+### Robot-Relative Boomerang Curves
+
+[src/Boomerang.cpp](src/Boomerang.cpp) adapts the MIT-licensed moving-carrot
+geometry from [RW-Template's boomerang implementation](https://github.com/richardbwang/RW-Template/blob/c7e3f9962ce15858f0d8de81fe1890b7ba8b499c/src/motor-control.cpp).
+The upstream copyright and license are retained in the source. This is a
+standalone adaptation, not the entire RW motion library or a drop-in API.
+It is available through [include/Boomerang.h](include/Boomerang.h), already
+included in autonomous code. No existing route calls it automatically.
+
+Example to add deliberately to a wing routine, with clear space around the robot:
+
+```cpp
+if (!boomerang(12, 24, 45, 6000, true, 0.4, 30)) {
+  return;
+}
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `x`, `y` | Target inches right and ahead relative to the robot **at this call's start** |
+| `headingDegrees` | Final robot heading relative to that same start; clockwise positive |
+| `timeoutMs` | Maximum move duration, including settling, in milliseconds |
+| `forwards` | `true` drives toward the carrot forward; `false` approaches in reverse |
+| `lead` | Dimensionless carrot offset factor, 0 through 0.6; default 0.4 |
+| `maxPower` | Final limit for each drive side, in percent; default 50 |
+
+Each call creates its own odometry frame; consecutive targets are **not global
+field coordinates**. It uses the existing front motor encoders and IMU through
+`EncoderOdom`, validates all four drive motors, and does not reset hardware
+encoders or the IMU. It must own the drivetrain exclusively during enabled
+autonomous. Missing/invalid feedback, mode changes, and timeouts brake the drive,
+report an error, and return `false`. Success requires position within 0.75 inches
+and heading within 2 degrees for 250 ms, then holds the drivetrain and logs
+`Boomerang: complete`. Do not continue a sequence after `false`.
+
+Differences from RW: robot-relative coordinates, percent outputs, a 20 ms PD
+loop, a final heading-alignment stage, and no global odometry task, motion
+chaining, feedforward/slip model, or RW PID class. The 100 percent/second slew
+limit and final power cap replace RW's voltage-based limits. There is **no
+additional half-power multiplier**: a `maxPower` of 30 caps both sides at 30%.
+The reported 13-inch track width is not required by this carrot/IMU odometry
+method; it is not being silently used as a radius or calibration factor.
+
+For consistency, tune on the physical robot in this order:
+
+1. Verify wheel diameter and external gearing: currently 3.25 inches and
+   5:3 motor-to-wheel revolutions in both `functions.cpp` and `EncoderOdom.cpp`.
+   Measure several straight runs; forward travel must read positive on both sides.
+2. Verify IMU calibration with the robot stationary and confirm clockwise turns
+   read positive. Correct mechanical slip, wheel misalignment, loose gears, or
+   motor reversals before tuning gains.
+3. Begin with a low final power cap such as 30 and `lead = 0`. First try a straight
+   target such as `(0, 24, 0)`, then an offset target such as `(12, 24, 45)`.
+   Leave room for turns in place, including the final heading alignment.
+4. Tune `distanceKP`, `distanceKD`, `headingKP`, and `headingKD` near the top of
+   `Boomerang.cpp`. They are independent starting values, **not certified gains**
+   or copies of `testPid()`'s gains. Increase P gradually; add D to reduce
+   oscillation. These D terms use seconds, unlike RW's per-iteration derivative.
+5. Increase lead toward 0.3-0.4 after basic position and heading control work.
+   Repeat left and right targets, short and long moves, and reverse approaches
+   before increasing power. Record actual endpoint position/heading over several
+   runs on the same field tiles and with normal battery/load conditions.
+6. Motor-encoder odometry cannot remove error from wheel slip or collisions.
+   Consider tracking wheels if repeatability is insufficient; do not mask drift
+   by making tolerance arbitrarily tight. Reset the physical starting pose
+   consistently for every run. Do not copy simulator success as hardware proof.
+
+Production builds verify compilation and linkage only. Hardware tuning and
+repeatability checks are still required; isolated test code belongs on `test`.
+An isolated host simulation using the production boomerang and odometry sources
+also checks mirrored/reverse targets, heading wrap and relative frames, settling
+tolerances, the final power cap, timeouts, mode cancellation, disconnected motors,
+invalid feedback, and input validation. These are logic checks with an idealized
+13-inch differential-drive model, not measured hardware performance.
+
 ### Drive PID Distance Feedback
 
 Include [include/functions.h](include/functions.h) to use
@@ -612,14 +743,12 @@ drivetrain command takes over. Fault and cancellation stops still use brake mode
 Distance PID power is multiplied by 0.5 after the +/-100% clamp and before
 heading correction. This applies to both autonomous and driver-triggered
 distance PID moves; turn PID output is unchanged.
-During autonomous `drivePID` moves and `testPid()` moves, controller line 1 shows
-`Travel:12.34 in`: measured average travel since the move started, not distance
-remaining or a single motor-group reading. It refreshes approximately every
-100 ms and retains the final measured distance after stopping. Line 2 shows
-the actual kP and kI used, and line 3 shows kD; changing the shared tuning
-values updates both the straight-auton control and its printout. Sensor-fault
-warnings replace line 2. Driver-triggered `drivePID` moves do not write normal
-progress messages.
+During autonomous, the controller shows the latest three completed actions,
+such as `Drive PID: 14.0 in` and `Turn PID: 40.0 deg`. Normal PID distance,
+gain, and turn-progress messages do not overwrite this list. It stays visible
+after the routine finishes and while disabled, until a new auton run or another
+controller status display replaces it. Sensor faults and turn timeouts still
+report errors on line 2. Non-autonomous `testPid()` displays remain unchanged.
 Optical readings only replace controller lines 1 and 2 while A is held in
 enabled driver control; releasing A clears those optical lines.
 
@@ -651,10 +780,22 @@ It selects the screen from the enabled competition mode:
 | Mode | Brain screen | Controller display |
 | --- | --- | --- |
 | Startup selection | Wing/alliance menu, unchanged | Wing and alliance; no optical readings |
-| Disabled after setup | Existing AI Vision detection/calibration screen | Last status/fault messages retained; no optical refresh |
+| Disabled after setup | AI Vision before any auton run; completed-action list retained after auton until driver control starts | Last status/fault messages retained; no optical refresh |
 | Enabled driver control, A released | Hold-A prompt | No optical readings; last status/fault messages retained unless clearing released optical lines; driver assist can update line 3 |
 | Enabled driver control, A held | Left/right optical hue, color classification, brightness (%), nearby-object status, selected alliance; missing sensors are labeled | Optical readings on lines 1 and 2; driver assist can update line 3 |
-| Enabled autonomous | Four drive motor encoder positions (degrees), each motor's converted travel (inches), current PID move distance, IMU rotation, claw, and both toggle encoders | Measured travel on line 1, kP/kI on line 2, kD on line 3; sensor faults replace line 2 |
+| Enabled autonomous | Rolling list of completed PID moves and optical-toggle actions | Latest three completed actions; sensor faults replace line 2 |
+
+The autonomous Brain screen lists the latest eight completed actions, for
+example `Drive PID: 30.00 inches` and `Turn PID: 23.00 degrees`. These numbers
+are the completed commands' targets, not live encoder measurements. Successful
+optical-toggle actions are also listed. Failed moves and timed-out turns are
+not listed as completed. The list resets at the start of each autonomous run,
+draws immediately when an action completes, and refreshes every 100 ms through
+the main display loop. It stays visible after the routine returns and while
+disabled, instead of being replaced by AI Vision. Driver control ends this
+retained view; a new auton run starts a fresh list. The controller also shows
+the latest three actions immediately on completion, using `in` and `deg` to fit
+its smaller screen. Movement behavior is unchanged.
 
 The optical Brain screen adapts the template's driver hue/brightness display
 to both V2 sensors, adding proximity and missing-sensor reporting. It does not
@@ -663,14 +804,9 @@ display toggle; values are padded in place on subsequent updates. Optical
 readings are shown only while A is held in enabled driver control. The autonomous callback
 clears old controller lines before starting the selected route.
 
-Per-motor travel is measured from the encoder zero set at startup; signed raw
-motor degrees follow the configured motor directions, while positive converted
-inches mean forward robot travel. `Drive move` uses the software offset from
-the latest distance-PID call. Claw and toggle values are motor degrees,
-not physical joint angles. Missing/invalid motor readings and missing,
-calibrating, or invalid IMU feedback are labeled instead of displaying a
-success-shaped zero. Telemetry only reads hardware; it never resets encoders or
-commands motors.
+The autonomous action list replaces the previous per-motor measurement screen.
+Positive distance targets mean forward travel; positive turn targets mean
+clockwise turns. The display does not reset encoders or command motors.
 
 AI Vision's full-screen diagnostics and touch calibration are paused during
 enabled driver/autonomous modes so they cannot erase telemetry. Vision-assisted
