@@ -10,10 +10,12 @@ class competition;
 
 
 // Distance drives hold the starting IMU heading; return false on invalid input,
-// unavailable feedback, or driver-control cancellation/timeout.
+// unavailable feedback, timeout, or driver-control cancellation.
 // Positive distance is forward; encoder readings are preserved for odometry.
-// Optional driverControl enables stick/mode cancellation and a 5-second timeout.
+// timeoutMs is milliseconds (defaults to 5 seconds).
+// Optional driverControl enables stick/mode cancellation.
 bool drivePID(double targetInches, double kP = 6, double kI = 0.15, double kD = 0.05,
+              double timeoutMs = 5000,
               vex::competition* driverControl = nullptr);
 // Relative turn in degrees: positive clockwise, negative counterclockwise.
 void turnPID(double targetAngle, double kP = 0.5, double kI = 0.005, double kD = 0.04);

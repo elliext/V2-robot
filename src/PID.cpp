@@ -90,11 +90,12 @@ bool spinPidWithHeading(double power, double targetHeading) {
 
 //PID function for forwards/backwards motion
 bool drivePID(double targetInches, double kP, double kI, double kD,
-              vex::competition* driverControl) {
+              double timeoutMs, vex::competition* driverControl) {
   if (!std::isfinite(targetInches) || !std::isfinite(kP) ||
-      !std::isfinite(kI) || !std::isfinite(kD)) {
+      !std::isfinite(kI) || !std::isfinite(kD) ||
+      !std::isfinite(timeoutMs) || timeoutMs <= 0) {
     stopDT();
-    printf("Drive PID: target and gains must be finite.\n");
+    printf("Drive PID: target/gains must be finite; timeout must be finite and positive.\n");
     Controller.rumble("---");
     return false;
   }
@@ -129,9 +130,12 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
       printf("Driver PID move: cancelled by sticks or competition mode change.\n");
       return false;
     }
-    if (driverControl && driveTimer.time(msec) >= 5000) {
+    if (driveTimer.time(msec) >= timeoutMs) {
       stopDT();
-      printf("Driver PID move: timed out after 5 seconds.\n");
+      printf("Drive PID: timed out after %.1f ms.\n", timeoutMs);
+      Controller.Screen.clearLine(2);
+      Controller.Screen.setCursor(2, 1);
+      Controller.Screen.print("Drive: timed out");
       Controller.rumble("---");
       return false;
     }
@@ -162,7 +166,10 @@ bool drivePID(double targetInches, double kP, double kI, double kD,
 
     if (!spinPidWithHeading(power, targetHeading)) return false;
 
-    task::sleep(20); // small loop delay
+    const double remainingMs = timeoutMs - driveTimer.time(msec);
+    if (remainingMs > 0) {
+      wait(std::fmin(0.020, remainingMs / 1000.0), sec);
+    }
   }
 
   Drive.stop(hold);

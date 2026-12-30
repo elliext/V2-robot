@@ -57,15 +57,36 @@ void rightWing(void) {
   }
   Arm.spinFor(reverse, 300, degrees, 70, velocityUnits::pct, false);
   boomerang(9.83,13.20,40,6000,true,0.6,60);//30
-  testPid(1, 0.02, 0.5,3000);
+  testPid(1, 0.02, 0.5,2500);
   Arm.spinFor(forward, 270, degrees, 70, velocityUnits::pct, false);
   claw.spin(reverse, 300, rpm);
   wait(1000, msec);
   claw.spin(forward, 300, rpm);
-  wait(500, msec);
-  drivePID(-3,4,0.0001,0.1);
-  drivePID(3,4,0.0001,0.1);
-  // boomerang(0,-5,0,6000,false,0.4,30);
+  // wait(500, msec);
+
+
+  // drivePID(-3,4,0.0001,0.1);
+  // drivePID(3,4,0.0001,0.1);
+  // the one that works but no one likes for some reason boomerang(13,-10,13.5,6000,false,0,30); (aka takes too long)
+  boomerang(7.5,-25,13.5,6000,false,0.2,30);
+  task clawRelease([]() {
+    claw.spinFor(reverse, 5000, msec, 300, rpm);
+    return 0;
+  });
+  drivePID(40,5,0.0001,0.2,5000);
+  Arm.spinFor(reverse, 250, degrees, 70, velocityUnits::pct, false);
+  turnPID(-122, 0.6, 0.0001, 0.1);
+  drivePID(10,4,0.0001,0.1,2000);
+  Arm.spinFor(forward, 110, degrees, 50, velocityUnits::pct, true);
+  claw.spin(forward, 50,percent);
+
+//  bool spinFor(
+//  directionType dir,
+//  double        time,
+//  timeUnits     units,
+//  double        velocity,
+//  velocityUnits units_v );
+
 
   
   

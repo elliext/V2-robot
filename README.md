@@ -24,10 +24,12 @@ The left and right sides provide forward/reverse movement and turning through
 differential drive. Device configuration and drive-control code must use this
 four-motor layout.
 
-Manual driver steering (controller Axis 1) is scaled to 60% before the drive
+Manual driver steering (controller Axis 1) is scaled to 40% before the drive
 mixer, making left/right turns slower. Straight driving (Axis 3), the B-button
 precision-mode scales, autonomous turn PID, and vision-assisted steering are
-unchanged.
+unchanged. Adjust `kDriverSteeringScale` near the top of
+[src/Drivetrain.cpp](src/Drivetrain.cpp): lower values slow manual turning,
+and higher values increase it (use values from 0 to 1).
 
 ### Motor-Encoder Odometry (Opt-In)
 
@@ -86,6 +88,12 @@ reverse movement, starting poses, turns/arcs, heading wraparound, and faults.
 
 The claw motor is connected to Brain port **11**. **R1** opens the claw and
 **R2** closes it. Port 11 is separate from both left drivetrain motor ports.
+
+Right Wing releases the claw at 300 rpm for 300 ms in a separate VEX task while
+the following 40-inch `drivePID()` move runs. The timed `spinFor()` overload
+does not accept `waitForCompletion`; putting it in the task preserves the
+millisecond duration without blocking the autonomous sequence. Rotation-based
+arm `spinFor(..., false)` calls remain unchanged.
 
 ### Toggle Mechanisms
 
@@ -802,9 +810,26 @@ Manual/vision drive commands cannot compete with the move; vision assist is
 reset before it starts. Individual L1/L2 arm controls remain available, but
 holding both buttons holds the arm instead of moving it.
 
-The optional fourth `drivePID` argument is a pointer to the competition object
-for this driver-only cancellation/timeout behavior. Existing autonomous calls
-omit it and retain their no-timeout behavior.
+`drivePID(targetInches, kP, kI, kD, timeoutMs)` accepts a fifth argument for
+the timeout in **milliseconds**, defaulting to **5000**. For example:
+
+```cpp
+drivePID(40, 5, 0.0001, 0.2, 3000);
+```
+
+This allows up to 3 seconds for the move. Timeout applies in autonomous as
+well as driver control: it brakes, reports `Drive: timed out` on the controller
+and a console warning, and returns `false` without logging a completed action.
+The control-loop wait is capped by the remaining timeout. Timeout values must
+be finite and greater than zero. Calls without this argument now use the
+5-second default instead of running indefinitely. Right Wing explicitly uses
+5000 ms for its 40-inch and 8.5-inch drives and continues when either move
+returns, including on timeout.
+
+The optional sixth `drivePID` argument is a pointer to the competition object
+for driver-only stick/mode cancellation. The driver shortcut passes
+`drivePID(24, 6, 0.15, 0.05, 5000, &competitionState)`, preserving its 5-second
+timeout and existing cancellation behavior.
 On successful completion within 0.1 inches of the target, `drivePID` stops all
 four drivetrain motors with hold braking to resist movement until another
 drivetrain command takes over. Fault and cancellation stops still use brake mode.
