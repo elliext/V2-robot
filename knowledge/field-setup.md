@@ -20,7 +20,7 @@ Layout (audience view):
 
 ## Auton selector
 
-[src/auton-selector.cpp](../src/auton-selector.cpp) picks `redAlliance` and `AutonWing` (Left/Right, as seen facing the field center from the alliance's side).
+[src/autonomous/auton-selector.cpp](../src/autonomous/auton-selector.cpp) picks `redAlliance` and `AutonWing` (Left/Right, as seen facing the field center from the alliance's side).
 
 | Selection | Quadrant |
 | --- | --- |

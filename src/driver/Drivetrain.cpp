@@ -6,11 +6,15 @@
 using namespace vex;
 
 namespace {
-constexpr double kDriverSteeringScale = 0.4;
+constexpr double kDriverSteeringScale = 0.5;
 double requestedSpeed = 0;
 double requestedAngle = 0;
 bool precisionMode = false;
 bool previousBPressed = false;
+
+double curveDriverInput(double input){
+  return input * fabs(input) / 100.0;
+}
 }
 
 void move(double speedPercent){
@@ -70,7 +74,8 @@ void arcadeDrive(){
   if (steeringInput == 0 && forwardInput == 0){
     Drive.stop(hold);
   }
-  driveInputs(forwardInput, steeringInput * kDriverSteeringScale);
+  driveInputs(curveDriverInput(forwardInput),
+              curveDriverInput(steeringInput) * kDriverSteeringScale);
 }
 
 void driveInputs(double forwardInput, double steeringInput){

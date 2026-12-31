@@ -24,17 +24,24 @@ The left and right sides provide forward/reverse movement and turning through
 differential drive. Device configuration and drive-control code must use this
 four-motor layout.
 
-Manual driver steering (controller Axis 1) is scaled to 40% before the drive
-mixer, making left/right turns slower. Straight driving (Axis 3), the B-button
-precision-mode scales, autonomous turn PID, and vision-assisted steering are
-unchanged. Adjust `kDriverSteeringScale` near the top of
-[src/Drivetrain.cpp](src/Drivetrain.cpp): lower values slow manual turning,
+Manual driving uses a signed-square response on Axis 3 (forward/backward) and
+Axis 1 (steering), after the existing 5-unit deadband:
+`input * abs(input) / 100`. Inputs of 20, 50, and 100 become 4, 25, and 100;
+negative inputs retain their direction. Small inputs are gentler without
+reducing full-stick input.
+
+Manual driver steering (controller Axis 1) is then scaled to 50% before the drive
+mixer, making left/right turns slower. The B-button precision-mode scales,
+autonomous PID, and vision-assisted steering are unchanged.
+The curve is in `curveDriverInput()` and only applies to manual stick driving.
+Adjust `kDriverSteeringScale` near the top of
+[src/driver/Drivetrain.cpp](src/driver/Drivetrain.cpp): lower values slow manual turning,
 and higher values increase it (use values from 0 to 1).
 
 ### Motor-Encoder Odometry (Opt-In)
 
-[src/EncoderOdom.cpp](src/EncoderOdom.cpp) and
-[include/EncoderOdom.h](include/EncoderOdom.h) estimate field position using
+[src/shared/EncoderOdom.cpp](src/shared/EncoderOdom.cpp) and
+[include/shared/EncoderOdom.h](include/shared/EncoderOdom.h) estimate field position using
 the left/right front motor encoders and the existing inertial sensor. No
 tracking wheels are required. This module is not automatically started and
 does not command motors or change autonomous paths.
@@ -149,10 +156,10 @@ positions without moving the motors. This runs once at program startup, not at
 every autonomous enable.
 
 The initial configuration is Right Wing, Red. The selected `selectedWing` and
-`redAlliance` settings in [include/auton-selector.h](include/auton-selector.h)
+`redAlliance` settings in [include/autonomous/auton-selector.h](include/autonomous/auton-selector.h)
 are available to autonomous and driver-control code. `selectedWing` uses the
 `AutonWing::Right` and `AutonWing::Left` enum values, not numeric selections.
-`selectAuton()` in [src/auton-selector.cpp](src/auton-selector.cpp) is called
+`selectAuton()` in [src/autonomous/auton-selector.cpp](src/autonomous/auton-selector.cpp) is called
 from the VEX template's `pre_auton()` startup function, not from either
 competition-phase callback. Restart the program to configure the next match.
 This is manual pre-match configuration,
@@ -171,7 +178,7 @@ Any isolated motor-free selection program must be implemented on `test`, with a
 separate output directory and an explicitly approved spare Brain slot.
 
 **Right Wing** always calls `rightWing()` and **Left Wing** always calls
-`leftWing()` in [src/autonomos.cpp](src/autonomos.cpp). Left Wing first calls
+`leftWing()` in [src/autonomous/autonomos.cpp](src/autonomous/autonomos.cpp). Left Wing first calls
 `activeToggle(Competition, redAlliance, ToggleSide::Left)` to operate only the
 left toggle with the selected alliance color and returns if it fails. The right
 toggle stays stopped, and its optical sensor is not required.
@@ -181,7 +188,7 @@ Normal startup confirms alliance and wing before registering motor-control
 competition callbacks, so the path cannot start with an unconfirmed selection.
 Alliance color selects the toggle target; it does not mirror the turns.
 Both functions are declared in
-[include/autonomos.h](include/autonomos.h) and can also be called directly
+[include/autonomous/autonomos.h](include/autonomous/autonomos.h) and can also be called directly
 from an autonomous case. The separate scoring helpers remain available but are
 not currently called by either wing. Verify the routes on the physical
 field before competition.
@@ -214,7 +221,7 @@ It does not steer, approach objects, change autonomous paths, or assign an
 assist button. Existing controller optical readouts and driver controls remain
 unchanged; **L1 already controls the arm**.
 
-In [src/AIVision.cpp](src/AIVision.cpp):
+In [src/shared/AIVision.cpp](src/shared/AIVision.cpp):
 
 - `kTargetClassName` is empty by default, so all detected model classes appear.
   Set it to an exact reported class name to filter the display.
@@ -243,7 +250,7 @@ confirmed; driver aim-and-approach is described under
 
 #### AprilTag Goal Detection
 
-[src/AprilTag.cpp](src/AprilTag.cpp) identifies goals from their AprilTags
+[src/shared/AprilTag.cpp](src/shared/AprilTag.cpp) identifies goals from their AprilTags
 using the field facts in [knowledge/field-setup.md](knowledge/field-setup.md):
 
 | Tag | Goal |
@@ -290,7 +297,7 @@ After an explicitly requested download/run, calibrate using the Brain screen:
 3. Move the object to measured distances and compare the displayed estimate.
    Supported detections show pixel dimensions and approximate millimeters.
 
-Change `kCalibrationDistanceMm` in [src/AIVision.cpp](src/AIVision.cpp) if a
+Change `kCalibrationDistanceMm` in [src/shared/AIVision.cpp](src/shared/AIVision.cpp) if a
 different reference distance is needed; the button and instructions follow it.
 Calibration is held in memory only: restart or detected sensor
 disconnection requires recalibration. A held touch calibrates only once;
@@ -335,7 +342,7 @@ In driver control, the **Up** and **Down** buttons aim at and approach a target:
 - **Search:** if nothing is in view after 0.4 s of holding, the robot sweeps in small
   left/right turn pulses with pauses (so the sensor gets steady frames), starting
   toward the side the target was last seen, and stops as soon as it sees one.
-  The pulse size and speed are `kSearch*` in [src/AutoAim.cpp](src/AutoAim.cpp).
+  The pulse size and speed are `kSearch*` in [src/driver/AutoAim.cpp](src/driver/AutoAim.cpp).
   Controller line 3 shows the live status (`Cup ok e+12 s64`, `Cup searching...`,
   `Cup NOT FOUND`) and why an approach ended.
 - **Release** to drive up to the target. The controller rumbles once when the aim
@@ -345,14 +352,14 @@ In driver control, the **Up** and **Down** buttons aim at and approach a target:
   past 50% during the approach cancels it, and
   pressing a button again re-aims. Pressing both buttons cancels.
 
-The sticks and the assist never drive together: [src/AutoAim.cpp](src/AutoAim.cpp)
-holds the hardware-free state machine, and [src/AssistDrive.cpp](src/AssistDrive.cpp)
+The sticks and the assist never drive together: [src/driver/AutoAim.cpp](src/driver/AutoAim.cpp)
+holds the hardware-free state machine, and [src/driver/AssistDrive.cpp](src/driver/AssistDrive.cpp)
 runs from `drivetrainTask`, which skips the stick drive while the assist is active.
 Snapshots are taken under `AIVisionLock` so the assist and the Brain display do not
 overwrite each other's `AIVision.objects`.
 
 The aim point (`kAimCenterX`), stop sizes (`kCupStopSize`, `kGoalStopSize`), gains,
-and speeds at the top of [src/AutoAim.cpp](src/AutoAim.cpp) are **untuned
+and speeds at the top of [src/driver/AutoAim.cpp](src/driver/AutoAim.cpp) are **untuned
 estimates**. Tune them on the robot; each arrival prints the target size.
 Only aiming and approaching are included; picking up and dropping stay manual.
 
@@ -372,7 +379,7 @@ make test
 
 This requires a host C++11 compiler (`c++` by default; override with
 `HOST_CXX=clang++` if needed), but no VEX SDK or additional test dependencies.
-The tests compile the actual [AI Vision display code](src/AIVision.cpp) against
+The tests compile the actual [AI Vision display code](src/shared/AIVision.cpp) against
 small sensor, timer, and screen fakes on [test](https://github.com/elliext/V2-robot/blob/test/tests/fakes/vex.h).
 Each case runs in a separate process so the display's static state is isolated.
 
@@ -504,7 +511,7 @@ The implementation uses sensor lights at 100%, an object-detection threshold of
 40, red hue at most 24 or at least 360, blue hue from 100 through 350, and yellow
 hue from 24 through 70. The display labels these colors R, B, Y, or ?.
 Verify detection under competition lighting
-and tune the hue thresholds and `TIMEOUT_MS` in [src/Toggle.cpp](src/Toggle.cpp)
+and tune the hue thresholds and `TIMEOUT_MS` in [src/shared/Toggle.cpp](src/shared/Toggle.cpp)
 on the robot. Braking reduces overshoot but must still be checked on the robot;
 test the 100% setting and `kTargetStableMs` carefully. Both independent wing
 paths remain separate; only Left Wing invokes the active toggle before turning.
@@ -513,7 +520,7 @@ braking, and error handling; a missing right optical sensor does not block it.
 
 ### Calling the Active Toggle from an Autonomous Sequence
 
-With [include/autonomos.h](include/autonomos.h) included, call:
+With [include/autonomous/autonomos.h](include/autonomous/autonomos.h) included, call:
 
 ```cpp
 if(!activeToggle()){
@@ -530,7 +537,7 @@ drivetrain motion before calling it.
 
 To operate only the left toggle, use
 `activeToggle(Competition, redAlliance, ToggleSide::Left)` from
-[include/Toggle.h](include/Toggle.h). Use `ToggleSide::Right` for right-only.
+[include/shared/Toggle.h](include/shared/Toggle.h). Use `ToggleSide::Right` for right-only.
 The optional side argument defaults to `ToggleSide::Both`, so existing
 two-argument and no-argument calls still operate both toggles.
 
@@ -586,12 +593,12 @@ action before that verification.
 | [src/robot-config.cpp](src/robot-config.cpp) | Device definitions and `vexcodeInit()`. |
 | [include/robot-config.h](include/robot-config.h) | Device declarations shared by the robot code. |
 | [include/vex.h](include/vex.h) | VEX SDK includes and common macros. |
-| [src/Drivetrain.cpp](src/Drivetrain.cpp) and [src/PID.cpp](src/PID.cpp) | Joystick driving and PID-based movement. |
-| [src/functions.cpp](src/functions.cpp) and [include/functions.h](include/functions.h) | Shared motor-degrees-to-inches conversion, drivetrain position, and thread-safe PID position offsets. |
-| [src/auton-selector.cpp](src/auton-selector.cpp) and [include/auton-selector.h](include/auton-selector.h) | Initial alliance and wing selection; shared settings for autonomous and driver control. |
-| [src/autonomos.cpp](src/autonomos.cpp) | Autonomous path using the selected match configuration. |
-| [src/AIVision.cpp](src/AIVision.cpp) and [src/AprilTag.cpp](src/AprilTag.cpp) | AI Vision display and AprilTag goal identification. |
-| [src/Arm.cpp](src/Arm.cpp), [src/Claw.cpp](src/Claw.cpp), and [src/Toggle.cpp](src/Toggle.cpp) | Original robot mechanism controls to adapt for V2. |
+| [src/driver/Drivetrain.cpp](src/driver/Drivetrain.cpp) and [src/autonomous/PID.cpp](src/autonomous/PID.cpp) | Joystick driving and PID-based movement. |
+| [src/shared/functions.cpp](src/shared/functions.cpp) and [include/shared/functions.h](include/shared/functions.h) | Shared motor-degrees-to-inches conversion, drivetrain position, and thread-safe PID position offsets. |
+| [src/autonomous/auton-selector.cpp](src/autonomous/auton-selector.cpp) and [include/autonomous/auton-selector.h](include/autonomous/auton-selector.h) | Initial alliance and wing selection; shared settings for autonomous and driver control. |
+| [src/autonomous/autonomos.cpp](src/autonomous/autonomos.cpp) | Autonomous path using the selected match configuration. |
+| [src/shared/AIVision.cpp](src/shared/AIVision.cpp) and [src/shared/AprilTag.cpp](src/shared/AprilTag.cpp) | AI Vision display and AprilTag goal identification. |
+| [src/driver/Arm.cpp](src/driver/Arm.cpp), [src/driver/Claw.cpp](src/driver/Claw.cpp), and [src/shared/Toggle.cpp](src/shared/Toggle.cpp) | Original robot mechanism controls to adapt for V2. |
 | [.vscode/](.vscode/) | VEX project settings and C++ editor configuration. |
 | [makefile](makefile) and [vex/](vex/) | Build configuration and rules. |
 
@@ -599,9 +606,27 @@ Generated build outputs are excluded from Git.
 
 ## Development
 
+### Source Folder Organization
+
+Source folders use consistent lowercase names:
+
+- `src/autonomous/`: autonomous routes, startup selection, and PID/curve moves.
+- `src/driver/`: manual drivetrain and mechanism control, automatic arm lift,
+  and driver vision assist.
+- `src/shared/`: optical toggles, displays, vision/tag detection, odometry,
+  and shared conversion helpers.
+- `src/main.cpp` and `src/robot-config.cpp`: startup and hardware configuration.
+
+Headers mirror these groups in `include/autonomous/`, `include/driver/`, and
+`include/shared/`. The common `vex.h` and `robot-config.h` stay directly in
+`include/`. Compiler include paths cover all three groups, so existing include
+statements are unchanged. Keep header filenames unique across these folders.
+The Makefile discovers sources and headers at the top level and one subfolder level.
+Folders organize the code; they do not restrict calls between modes.
+
 ### Goal Hugging
 
-[src/Hugging.cpp](src/Hugging.cpp) and [include/Hugging.h](include/Hugging.h)
+[src/autonomous/Hugging.cpp](src/autonomous/Hugging.cpp) and [include/autonomous/Hugging.h](include/autonomous/Hugging.h)
 provide an autonomous-only forward push with a gentle left/right wiggle.
 The header is included in autonomous code, but no existing route calls it.
 Position the front of the robot close to the goal before calling it:
@@ -650,10 +675,10 @@ checks do not establish physical contact-detection accuracy.
 
 ### Swing Turns
 
-[src/SwingTurn.cpp](src/SwingTurn.cpp) adapts swing-side selection from
+[src/autonomous/SwingTurn.cpp](src/autonomous/SwingTurn.cpp) adapts swing-side selection from
 [RW-Template's MIT-licensed `swing()`](https://github.com/richardbwang/RW-Template/blob/c7e3f9962ce15858f0d8de81fe1890b7ba8b499c/src/motor-control.cpp).
 The copyright/license notice is retained in the source.
-[include/SwingTurn.h](include/SwingTurn.h) is included in autonomous code,
+[include/autonomous/SwingTurn.h](include/autonomous/SwingTurn.h) is included in autonomous code,
 but existing routes are unchanged and do not call it automatically.
 
 ```cpp
@@ -687,7 +712,7 @@ completed-action display. Invalid inputs, sensor faults, timeouts, or competitio
 mode changes brake both sides, print an error, rumble, and return `false`.
 
 Start at a 30% cap and tune `swingKP` and `swingKD` near the top of
-[src/SwingTurn.cpp](src/SwingTurn.cpp) on the robot. These are independent
+[src/autonomous/SwingTurn.cpp](src/autonomous/SwingTurn.cpp) on the robot. These are independent
 starting gains, not certified values; no extra half-power scaling is applied.
 Verify both turn signs and forward/backward approaches before using it near
 field objects. Do not continue a sequence after it returns `false`.
@@ -699,11 +724,11 @@ hardware tuning or accuracy guarantees.
 
 ### Robot-Relative Boomerang Curves
 
-[src/Boomerang.cpp](src/Boomerang.cpp) adapts the MIT-licensed moving-carrot
+[src/autonomous/Boomerang.cpp](src/autonomous/Boomerang.cpp) adapts the MIT-licensed moving-carrot
 geometry from [RW-Template's boomerang implementation](https://github.com/richardbwang/RW-Template/blob/c7e3f9962ce15858f0d8de81fe1890b7ba8b499c/src/motor-control.cpp).
 The upstream copyright and license are retained in the source. This is a
 standalone adaptation, not the entire RW motion library or a drop-in API.
-It is available through [include/Boomerang.h](include/Boomerang.h), already
+It is available through [include/autonomous/Boomerang.h](include/autonomous/Boomerang.h), already
 included in autonomous code. No existing route calls it automatically.
 
 Example to add deliberately to a wing routine, with clear space around the robot:
@@ -793,9 +818,9 @@ including on timeout. It does not branch on the return value, so other reported
 PID failures also allow the route to continue. Callers that need to abort can
 check the boolean result and return explicitly.
 
-Include [include/functions.h](include/functions.h) to use
+Include [include/shared/functions.h](include/shared/functions.h) to use
 `degreesToInches(motorDegrees)` and `getCurrentPosition()`. Their implementations
-live in [src/functions.cpp](src/functions.cpp), along with the software position
+live in [src/shared/functions.cpp](src/shared/functions.cpp), along with the software position
 offset helpers used by PID moves. Both main and autonomous source files include
 this header. `getCurrentPosition()` reports average drivetrain travel in inches
 relative to the latest PID position reset; moving these helpers does not change
@@ -867,7 +892,7 @@ gains. The template's six-motor configuration, hardware encoder resets, and
 70% drive-output scaling are not imported.
 
 The Brain display has one owner after pre-auton:
-[src/RobotDisplay.cpp](src/RobotDisplay.cpp), called by the main loop every 100 ms.
+[src/shared/RobotDisplay.cpp](src/shared/RobotDisplay.cpp), called by the main loop every 100 ms.
 It selects the screen from the enabled competition mode:
 
 | Mode | Brain screen | Controller display |
@@ -907,6 +932,39 @@ driving continues to use its own sensor snapshots; its control behavior is
 unchanged. Calibrate the AI Vision display while disabled.
 
 ### Arm Position Holding
+
+#### Automatic Lift While Backing Up (Pending Calibration)
+
+[src/driver/AutoArmLift.cpp](src/driver/AutoArmLift.cpp) and
+[include/driver/AutoArmLift.h](include/driver/AutoArmLift.h) provide `autoArmLift()`.
+The driver arm controller calls it every 20 ms, so the function continuously
+checks its own conditions without needing a separate task or blocking the drive.
+It is **disabled until the lowered position and desired lift are supplied**.
+Near the top of the source, set `kLoweredArmPositionDegrees` and `kLiftDegrees`
+(a positive relative lift), then set `kAutoArmLiftEnabled` to `true`.
+
+The trigger requires all of the following:
+
+- Enabled driver control; autonomous routes are unchanged.
+- Reverse stick below -5 and all four drive motors reporting more than 5 rpm
+  in the backing-up direction. Pure turns, forward travel, and a stalled
+  drivetrain do not qualify.
+- Measured forward/closing claw motion above 5 rpm within the last **6000 ms**.
+  Opening does not refresh this timer; a stalled claw does not refresh it either.
+- Both arm encoders within `kLoweredToleranceDegrees` (initially 10 degrees)
+  of the configured lowered position.
+- No manual arm command (L1, L2, or B).
+
+It starts one non-blocking relative lift per continuous backing episode, using
+reverse arm rotation at 25% speed. The lowered-position test applies only when
+starting the lift, not while the arm moves away from that position. Stopping
+reverse travel, losing recent-closing eligibility, or a manual arm command
+cancels the lift. The arm is held after completion/cancellation; manual input
+takes over immediately. Driver idle holding captures the new position instead
+of pulling the arm back down. A 1500 ms timeout or missing/invalid motor
+feedback stops the automatic action and reports an error. Recency and trigger
+state reset when driver control starts, so autonomous claw activity is not
+carried into the feature.
 
 The current driver arm controller uses independent P-only holding for `ArmLeft`
 and `ArmRight` when no arm command is pressed. It does not expose an `armPID`

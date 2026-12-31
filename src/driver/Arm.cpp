@@ -1,5 +1,6 @@
 #include "vex.h"
 #include "Arm.h"
+#include "AutoArmLift.h"
 
 using namespace vex;
 
@@ -12,6 +13,10 @@ void ArmControll(bool resetHold){
 
   if(resetHold){
     holdingPosition = false;
+  }
+  if(autoArmLift(resetHold)){
+    holdingPosition = false;
+    return;
   }
   if(Controller.ButtonL1.pressing() && Controller.ButtonL2.pressing()){
     holdingPosition = false;
